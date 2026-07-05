@@ -1,0 +1,169 @@
+# =========================================================
+# PRODUCTION stack — internet-facing deployment.
+#
+# Differences vs. the dev docker-compose.yml:
+#   * Infrastructure (Postgres, Redis, RabbitMQ, Ollama) is NOT published to the
+#     host — it is only reachable on the internal Docker network. Nothing
+#     database-like is exposed to the public internet.
+#   * The API is NOT published directly; Caddy terminates TLS and proxies to it.
+#   * Caddy publishes 80/443 and obtains HTTPS certificates automatically.
+#
+# Usage on the server:
+#   cp deploy/.env.prod.example .env      # then edit secrets + DOMAIN
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml exec ollama ollama pull $OLLAMA_MODEL
+# =========================================================
+x-app-env: &app-env
+  env_file:
+    - .env
+  environment:
+    POSTGRES_HOST: postgres
+    REDIS_HOST: redis
+    RABBITMQ_HOST: rabbitmq
+    OLLAMA_BASE_URL: http://ollama:11434
+
+x-app-build: &app-build
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init_pgvector.sql:/docker-entrypoint-initdb.d/init_pgvector.sql:ro
+    # No published ports — internal network only.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # Only started when LLM_PROVIDER=ollama. With Gemini this service is skipped
+  # entirely (no GPU/large instance needed). Enable with:
+  #   docker compose -f docker-compose.prod.yml --profile ollama up -d
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    profiles: ["ollama"]
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+
+  api:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4"
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    # Not published to the host; reached only by Caddy over the internal network.
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  worker-indexing:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app.celery_app worker -Q indexing -n indexing@%h --concurrency=2 -l info
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      - api
+
+  worker-embedding:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app.celery_app worker -Q embedding -n embedding@%h --concurrency=2 -l info
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      - api
+
+  worker-ocr:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app.celery_app worker -Q ocr -n ocr@%h --concurrency=2 -l info
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      - api
+
+  beat:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app.celery_app beat -l info
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+  ollama_data:
+  upload_data:
+  hf_cache:
+  caddy_data:
+  caddy_config:

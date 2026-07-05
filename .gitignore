@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Data / storage
+storage/
+uploads/
+*.sqlite3
+*.db
+
+# Models cache (root-anchored so it never swallows app/models/)
+/.cache/
+/models/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Docker
+*.pid
