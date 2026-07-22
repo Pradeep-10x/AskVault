@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI RAG — Chat with your documents</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --sidebar: #fafafa;
+      --text: #1f2328;
+      --muted: #8b909a;
+      --border: #ededec;
+      --border-strong: #e2e2e0;
+      --accent: #2f6fed;
+      --accent-soft: #eef3fe;
+      --danger: #e5484d;
+      --radius: 10px;
+      --shadow: 0 1px 2px rgba(0,0,0,.05);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; font-size: 15px; line-height: 1.5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg); color: var(--text); height: 100vh; overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; cursor: pointer; }
+    input, textarea, select {
+      font: inherit; background: #fff; border: 1px solid var(--border-strong);
+      color: var(--text); border-radius: 8px; padding: 10px 12px; width: 100%;
+      transition: border-color .15s;
+    }
+    input::placeholder, textarea::placeholder { color: #b6bac1; }
+    input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+    .btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px;
+      padding: 10px 16px; font-weight: 500; transition: opacity .15s;
+    }
+    .btn:hover { opacity: .92; } .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn.ghost { background: transparent; border: 1px solid var(--border-strong); color: var(--text); }
+    .btn.ghost:hover { background: #f2f2f1; opacity: 1; }
+    .btn.sm { padding: 7px 12px; font-size: 13px; }
+    .muted { color: var(--muted); }
+    .row { display: flex; gap: 8px; align-items: center; }
+
+    /* ---------- Auth screen ---------- */
+    #auth { height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    #auth .card {
+      background: #fff; border: 1px solid var(--border); border-radius: 16px;
+      padding: 34px 30px; width: 360px; box-shadow: 0 10px 34px rgba(0,0,0,.05);
+    }
+    #auth h1 { margin: 0 0 2px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+    #auth .tabs { display: flex; gap: 4px; margin: 22px 0 18px; background: #f3f3f2; padding: 4px; border-radius: 10px; }
+    #auth .tabs button {
+      flex: 1; background: transparent; border: none; color: var(--muted);
+      padding: 8px; border-radius: 7px; font-weight: 500; transition: all .15s;
+    }
+    #auth .tabs button.active { color: var(--text); background: #fff; box-shadow: var(--shadow); }
+    #auth .field { margin-bottom: 12px; }
+    #auth label { display: block; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
+
+    /* ---------- App layout ---------- */
+    #app { display: none; height: 100vh; grid-template-columns: 260px 1fr; }
+    .sidebar {
+      background: var(--sidebar); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 16px 14px; overflow-y: auto;
+    }
+    .brand {
+      font-weight: 600; font-size: 16px; letter-spacing: -.01em;
+      padding: 2px 6px 14px; margin-bottom: 4px; border-bottom: 1px solid var(--border);
+    }
+    /* Section header with a subtle count pill */
+    .section { margin-top: 20px; }
+    .section:first-of-type { margin-top: 16px; }
+    .sec-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 6px; margin-bottom: 10px;
+    }
+    .sec-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; font-weight: 600; }
+    .count { font-size: 11px; color: var(--muted); background: #ececeb; border-radius: 999px; padding: 1px 8px; min-width: 20px; text-align: center; }
+    .count:empty { display: none; }
+
+    /* Create-project inline control */
+    .create { display: flex; gap: 6px; margin-bottom: 4px; }
+    .create input { padding: 8px 11px; }
+    .create .btn { padding: 8px 14px; }
+
+    .list { display: flex; flex-direction: column; gap: 2px; }
+    .list:empty::after {
+      content: attr(data-empty); display: block; font-size: 12.5px;
+      color: var(--muted); padding: 4px 6px; line-height: 1.5;
+    }
+
+    /* Project rows — flat, single line */
+    #project-list .item {
+      border: 1px solid transparent; border-radius: 8px;
+      padding: 9px 10px; font-size: 14px; cursor: pointer; display: flex;
+      align-items: center; gap: 8px; transition: background .12s;
+    }
+    #project-list .item::before { content: "#"; color: var(--muted); font-size: 13px; }
+    #project-list .item:hover { background: #ececeb; }
+    #project-list .item.active { background: var(--accent-soft); color: var(--accent); }
+    #project-list .item.active::before { color: var(--accent); }
+
+    /* Document cards — distinct bordered tiles */
+    #doc-list { gap: 6px; }
+    #doc-list .item {
+      background: #fff; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .doc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .doc-name { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { font-size: 12px; color: var(--muted); }
+    .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; flex-shrink: 0; }
+    .badge.ready { background: #e7f6ee; color: #1a7f47; }
+    .badge.processing, .badge.uploading { background: var(--accent-soft); color: var(--accent); }
+    .badge.failed { background: #fdecec; color: var(--danger); }
+
+    .main { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
+    .topbar {
+      height: 56px; border-bottom: 1px solid var(--border); display: flex; align-items: center;
+      justify-content: space-between; padding: 0 24px; background: var(--bg);
+    }
+    #current-project { font-weight: 500; }
+    .chat { flex: 1; overflow-y: auto; padding: 28px 24px; display: flex; flex-direction: column; gap: 22px; }
+    .msg { max-width: 720px; width: fit-content; }
+    .msg.user { align-self: flex-end; }
+    .msg.assistant { align-self: flex-start; max-width: 760px; }
+    .bubble { line-height: 1.65; white-space: pre-wrap; word-wrap: break-word; }
+    .msg.user .bubble { background: var(--accent); color: #fff; padding: 11px 15px; border-radius: 16px 16px 4px 16px; }
+    .msg.assistant .bubble { color: var(--text); }
+    .sources { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .source { font-size: 12px; background: #f3f3f2; border: 1px solid var(--border); border-radius: 999px; padding: 3px 11px; color: var(--muted); }
+    .composer { padding: 12px 24px 20px; background: var(--bg); }
+    .composer-wrap {
+      display: flex; gap: 8px; align-items: flex-end; max-width: 820px; margin: 0 auto;
+      border: 1px solid var(--border-strong); border-radius: 16px; padding: 6px 6px 6px 16px;
+      background: #fff; box-shadow: var(--shadow); transition: border-color .15s;
+    }
+    .composer-wrap:focus-within { border-color: var(--accent); }
+    .composer textarea { resize: none; height: 40px; max-height: 170px; border: none; padding: 9px 0; background: transparent; }
+    .composer textarea:focus { border: none; }
+    #send-btn { border-radius: 11px; padding: 9px 18px; flex-shrink: 0; }
+    .empty { margin: auto; text-align: center; color: var(--muted); max-width: 380px; }
+    .empty h2 { color: var(--text); font-weight: 600; font-size: 18px; margin: 0 0 8px; }
+    .empty p { margin: 0; line-height: 1.6; }
+    .toast {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+      background: #1f2328; color: #fff; border: none; padding: 11px 18px;
+      border-radius: 10px; display: none; z-index: 50; font-size: 14px;
+      box-shadow: 0 6px 22px rgba(0,0,0,.16);
+    }
+    .toast.err { background: var(--danger); }
+    .spinner { width: 15px; height: 15px; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; display: inline-block; animation: spin .7s linear infinite; vertical-align: middle; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hidden { display: none !important; }
+    .file-drop { border: 1px dashed var(--border-strong); border-radius: 10px; padding: 16px; text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <!-- ================= AUTH ================= -->
+  <div id="auth">
+    <div class="card">
+      <h1>AI RAG</h1>
+      <div class="muted">Chat with your own documents.</div>
+      <div class="tabs">
+        <button id="tab-login" class="active" onclick="setMode('login')">Log in</button>
+        <button id="tab-register" onclick="setMode('register')">Register</button>
+      </div>
+      <div class="field"><label>Full name <span class="muted">(optional)</span></label><input id="au-name" placeholder="Jane Doe" /></div>
+      <div class="field"><label>Email</label><input id="au-email" type="email" placeholder="you@example.com" /></div>
+      <div class="field"><label>Password</label><input id="au-pass" type="password" placeholder="••••••••" /></div>
+      <button class="btn" style="width:100%;margin-top:4px" id="au-submit" onclick="submitAuth()">Continue</button>
+      <div class="muted" style="margin-top:12px;font-size:12px" id="au-hint">Password must be at least 8 characters.</div>
+    </div>
+  </div>
+
+  <!-- ================= APP ================= -->
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">AI RAG</div>
+
+      <div class="section">
+        <div class="sec-head"><h2>Projects</h2><span class="count" id="project-count"></span></div>
+        <div class="create">
+          <input id="new-project" placeholder="New project" onkeydown="if(event.key==='Enter')createProject()" />
+          <button class="btn" onclick="createProject()">Add</button>
+        </div>
+        <div class="list" id="project-list" data-empty="No projects yet — create one above."></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head"><h2>Documents</h2><span class="count" id="doc-count"></span></div>
+        <div class="file-drop">
+          <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.tiff,.webp" style="display:none" onchange="uploadFile()" />
+          <button class="btn ghost sm" onclick="document.getElementById('file-input').click()">Upload document</button>
+          <div style="margin-top:8px" class="muted">PDF, DOCX, TXT, MD, images (OCR)</div>
+        </div>
+        <div class="list" id="doc-list" data-empty="No documents in this project yet."></div>
+      </div>
+
+      <div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--border)" class="row">
+        <span class="muted" id="who" style="font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+        <button class="btn ghost sm" onclick="logout()">Log out</button>
+      </div>
+    </aside>
+
+    <section class="main">
+      <div class="topbar">
+        <div id="current-project" class="muted">No project selected</div>
+        <div class="row">
+          <label class="muted" style="font-size:13px">Mode</label>
+          <select id="search-type" style="width:auto">
+            <option value="hybrid">Hybrid</option>
+            <option value="semantic">Semantic</option>
+            <option value="keyword">Keyword</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="chat" id="chat">
+        <div class="empty" id="empty-state">
+          <h2>Ask a question</h2>
+          <p>Select a project, upload a document, wait for it to reach <b>ready</b>, then ask anything about its content. Answers are grounded in your files with citations.</p>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="composer-wrap">
+          <textarea id="composer-input" placeholder="Ask about your documents…" onkeydown="composerKey(event)"></textarea>
+          <button class="btn" id="send-btn" onclick="sendMessage()">Send</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ---------------- API client ----------------
+    const API = "/api/v1";
+    const state = {
+      token: localStorage.getItem("rag_token") || null,
+      user: null, mode: "login",
+      projectId: null, conversationId: null,
+      docPoll: null,
+    };
+
+    function toast(msg, isErr=false) {
+      const t = document.getElementById("toast");
+      t.textContent = msg; t.className = "toast" + (isErr ? " err" : "");
+      t.style.display = "block"; setTimeout(() => t.style.display = "none", 3500);
+    }
+
+    async function api(path, { method="GET", body=null, form=null, auth=true } = {}) {
+      const headers = {};
+      if (auth && state.token) headers["Authorization"] = "Bearer " + state.token;
+      let payload = null;
+      if (form) { payload = form; }
+      else if (body) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
+      const res = await fetch(API + path, { method, headers, body: payload });
+      if (res.status === 204) return null;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      return data;
+    }
+
+    // ---------------- Auth ----------------
+    function setMode(mode) {
+      state.mode = mode;
+      document.getElementById("tab-login").classList.toggle("active", mode === "login");
+      document.getElementById("tab-register").classList.toggle("active", mode === "register");
+      document.getElementById("au-submit").textContent = mode === "login" ? "Log in" : "Create account";
+    }
+
+    async function submitAuth() {
+      const email = document.getElementById("au-email").value.trim();
+      const password = document.getElementById("au-pass").value;
+      const full_name = document.getElementById("au-name").value.trim();
+      if (!email || !password) return toast("Email and password required", true);
+      try {
+        if (state.mode === "register") {
+          await api("/auth/register", { method: "POST", auth: false, body: { email, password, full_name } });
+        }
+        const tokens = await api("/auth/login", { method: "POST", auth: false, body: { email, password } });
+        state.token = tokens.access_token; state.user = tokens.user;
+        localStorage.setItem("rag_token", state.token);
+        enterApp();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function logout() {
+      localStorage.removeItem("rag_token");
+      state.token = null; state.projectId = null; state.conversationId = null;
+      document.getElementById("app").style.display = "none";
+      document.getElementById("auth").style.display = "flex";
+    }
+
+    async function enterApp() {
+      try {
+        state.user = await api("/auth/me");
+      } catch { return logout(); }
+      document.getElementById("auth").style.display = "none";
+      document.getElementById("app").style.display = "grid";
+      document.getElementById("who").textContent = state.user.email;
+      loadProjects();
+    }
+
+    // ---------------- Projects ----------------
+    async function loadProjects() {
+      const data = await api("/projects?limit=100");
+      const list = document.getElementById("project-list");
+      list.innerHTML = "";
+      data.items.forEach(p => {
+        const el = document.createElement("div");
+        el.className = "item" + (p.id === state.projectId ? " active" : "");
+        el.innerHTML = `<span>${escapeHtml(p.name)}</span>`;
+        el.onclick = () => selectProject(p);
+        list.appendChild(el);
+      });
+      document.getElementById("project-count").textContent = data.items.length || "";
+      if (!state.projectId && data.items.length) selectProject(data.items[0]);
+    }
+
+    async function createProject() {
+      const name = document.getElementById("new-project").value.trim();
+      if (!name) return;
+      try {
+        const p = await api("/projects", { method: "POST", body: { name } });
+        document.getElementById("new-project").value = "";
+        await loadProjects(); selectProject(p);
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function selectProject(p) {
+      state.projectId = p.id; state.conversationId = null;
+      document.getElementById("current-project").textContent = p.name;
+      document.getElementById("current-project").classList.remove("muted");
+      resetChat();
+      loadProjects(); loadDocuments();
+    }
+
+    // ---------------- Documents ----------------
+    async function loadDocuments() {
+      if (!state.projectId) return;
+      const data = await api(`/documents?project_id=${state.projectId}&limit=100`);
+      const list = document.getElementById("doc-list");
+      list.innerHTML = "";
+      let anyProcessing = false;
+      data.items.forEach(d => {
+        if (d.status === "processing" || d.status === "uploading") anyProcessing = true;
+        const el = document.createElement("div");
+        el.className = "item";
+        el.innerHTML = `
+          <div class="doc-head">
+            <span class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</span>
+            <span class="badge ${d.status}">${d.status}</span>
+          </div>
+          <div class="meta">${(d.size_bytes/1024).toFixed(1)} KB · ${d.chunk_count} chunks</div>`;
+        list.appendChild(el);
+      });
+      document.getElementById("doc-count").textContent = data.items.length || "";
+      // Poll while anything is still indexing.
+      clearTimeout(state.docPoll);
+      if (anyProcessing) state.docPoll = setTimeout(loadDocuments, 2500);
+    }
+
+    async function uploadFile() {
+      const input = document.getElementById("file-input");
+      if (!input.files.length || !state.projectId) { if(!state.projectId) toast("Select a project first", true); return; }
+      const form = new FormData();
+      form.append("project_id", state.projectId);
+      form.append("file", input.files[0]);
+      try {
+        await api("/documents/upload", { method: "POST", form });
+        input.value = "";
+        toast("Uploaded — indexing started");
+        loadDocuments();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    // ---------------- Chat ----------------
+    function resetChat() {
+      document.getElementById("chat").innerHTML =
+        '<div class="empty" id="empty-state"><h2>Ask a question</h2><p>Upload a document, wait for <b>ready</b>, then ask anything about it.</p></div>';
+    }
+
+    function addBubble(role, text) {
+      const empty = document.getElementById("empty-state");
+      if (empty) empty.remove();
+      const chat = document.getElementById("chat");
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + role;
+      wrap.innerHTML = `<div class="bubble"></div><div class="sources"></div>`;
+      wrap.querySelector(".bubble").textContent = text;
+      chat.appendChild(wrap);
+      chat.scrollTop = chat.scrollHeight;
+      return wrap;
+    }
+
+    function composerKey(e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById("composer-input");
+      const message = input.value.trim();
+      if (!message) return;
+      if (!state.projectId) return toast("Select a project first", true);
+      input.value = "";
+      addBubble("user", message);
+      const bubble = addBubble("assistant", "");
+      const textEl = bubble.querySelector(".bubble");
+      const srcEl = bubble.querySelector(".sources");
+      textEl.innerHTML = '<span class="spinner"></span>';
+
+      const btn = document.getElementById("send-btn"); btn.disabled = true;
+      try {
+        await streamChat(message, textEl, srcEl);
+      } catch (e) {
+        textEl.textContent = "⚠️ " + e.message;
+      } finally { btn.disabled = false; }
+    }
+
+    // Stream the answer via POST + fetch ReadableStream (SSE parsing).
+    async function streamChat(message, textEl, srcEl) {
+      const res = await fetch(API + "/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.token },
+        body: JSON.stringify({
+          project_id: state.projectId,
+          message,
+          conversation_id: state.conversationId,
+          search_type: document.getElementById("search-type").value,
+        }),
+      });
+      if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.message || "Chat failed"); }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "", answer = "", event = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        // Normalise CRLF (sse-starlette emits \r\n) so SSE frame/line
+        // splitting works regardless of the server's line endings.
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop();
+        for (const block of parts) {
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) event = line.slice(6).trim();
+            else if (line.startsWith("data:")) {
+              const data = JSON.parse(line.slice(5).trim());
+              if (event === "metadata") {
+                state.conversationId = data.conversation_id;
+                renderSources(srcEl, data.sources);
+              } else if (event === "token") {
+                answer += data.content; textEl.textContent = answer;
+                document.getElementById("chat").scrollTop = 1e9;
+              } else if (event === "error") {
+                throw new Error(data.message);
+              }
+            }
+          }
+        }
+      }
+      if (!answer) textEl.textContent = "(no answer returned)";
+    }
+
+    function renderSources(el, sources) {
+      if (!sources || !sources.length) return;
+      el.innerHTML = "";
+      const seen = new Set();
+      sources.forEach((s, i) => {
+        if (seen.has(s.document_name)) return; seen.add(s.document_name);
+        const chip = document.createElement("span");
+        chip.className = "source";
+        chip.textContent = s.document_name;
+        el.appendChild(chip);
+      });
+    }
+
+    function escapeHtml(s) {
+      return (s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    // ---------------- Boot ----------------
+    if (state.token) enterApp(); else setMode("login");
+  </script>
+</body>
+</html>
