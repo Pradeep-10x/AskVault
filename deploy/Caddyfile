@@ -1,0 +1,31 @@
+# Caddy reverse proxy — automatic HTTPS (Let's Encrypt) for the RAG app.
+#
+# Replace ${DOMAIN} via the environment (docker-compose.prod.yml passes it in),
+# or hardcode your domain here, e.g.  rag.example.com { ... }
+#
+# Caddy obtains and renews TLS certificates automatically as long as the domain's
+# DNS A/AAAA record points at this server and ports 80 + 443 are reachable.
+
+{$DOMAIN} {
+	encode gzip zstd
+
+	# Proxy everything to the FastAPI app (which serves both the API and the
+	# bundled web UI). SSE streaming works transparently through Caddy.
+	reverse_proxy api:8000 {
+		flush_interval -1
+	}
+
+	# Basic security headers.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
