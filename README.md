@@ -1,13 +1,22 @@
-# AI RAG Backend
+# AskVault — AI RAG Backend
+
+![Python](https://img.shields.io/badge/python-3.13-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791)
+![Celery](https://img.shields.io/badge/Celery-workers-37814A)
+![LLM](https://img.shields.io/badge/LLM-Ollama%20%7C%20Qwen%20%7C%20Gemini%20%7C%20Bedrock-8A2BE2)
 
 An enterprise-grade **Retrieval Augmented Generation (RAG)** backend built with
-FastAPI, PostgreSQL + pgvector, Celery and a **local Ollama** LLM. It ingests
-thousands of documents (PDF, DOCX, TXT, Markdown and images via OCR), indexes
-them asynchronously into a vector + full-text search store, and answers
-questions with streamed, source-cited responses.
+FastAPI, PostgreSQL + pgvector and Celery. It ingests thousands of documents
+(PDF, DOCX, TXT, Markdown and images via OCR), indexes them asynchronously into a
+vector + full-text search store, and answers questions with streamed,
+source-cited responses.
 
-No proprietary LLM APIs are used — generation runs entirely on **Ollama**
-(`llama3`, `qwen3`, `deepseek-r1`, `gemma`, …) and embeddings run locally with
+The LLM is **pluggable**: run it fully local and private with **Ollama**
+(`llama3`, `qwen3`, `deepseek-r1`, `gemma`, …) or point it at a hosted,
+pay-as-you-go endpoint — **Qwen / any OpenAI-compatible API**, **Google Gemini**,
+or **AWS Bedrock** — via a single `LLM_PROVIDER` setting. Hosted providers need
+no GPU, so the whole stack runs on a small box. Embeddings run locally with
 **SentenceTransformers** (`BAAI/bge-small-en-v1.5` by default).
 
 ---
@@ -20,12 +29,14 @@ No proprietary LLM APIs are used — generation runs entirely on **Ollama**
 4. [Folder structure](#folder-structure)
 5. [Database schema](#database-schema)
 6. [Setup](#setup)
-7. [Environment variables](#environment-variables)
-8. [Running workers](#running-workers)
-9. [Running tests](#running-tests)
-10. [API documentation](#api-documentation)
-11. [Design decisions](#design-decisions)
-12. [Future improvements](#future-improvements)
+7. [Choosing an LLM provider](#choosing-an-llm-provider)
+8. [Deployment](#deployment)
+9. [Environment variables](#environment-variables)
+10. [Running workers](#running-workers)
+11. [Running tests](#running-tests)
+12. [API documentation](#api-documentation)
+13. [Design decisions](#design-decisions)
+14. [Future improvements](#future-improvements)
 
 ---
 
@@ -42,8 +53,13 @@ No proprietary LLM APIs are used — generation runs entirely on **Ollama**
   full-text search) and hybrid fusion via **Reciprocal Rank Fusion**.
 - **Streaming RAG chat** — Server-Sent Events token streaming, persisted
   conversation history and source citations (chunk ids + document names).
-- **Pluggable providers** — `LLMProvider`/`EmbeddingProvider` abstractions with
-  factory selection driven purely by configuration.
+- **Pluggable LLM providers** — swap between local **Ollama** and hosted
+  **Qwen / OpenAI-compatible**, **Gemini** or **Bedrock** by changing one env
+  var. `LLMProvider`/`EmbeddingProvider` abstractions with factory selection
+  driven purely by configuration.
+- **Runs small** — with a hosted LLM there's no GPU requirement; a lean
+  [`docker-compose.min.yml`](docker-compose.min.yml) fits the whole stack on a
+  ~4 GB box (Redis doubles as the Celery broker, so RabbitMQ is optional).
 - **Production observability** — structured JSON logging (structlog) with
   per-request correlation ids, Prometheus metrics, health & readiness probes.
 - **Security** — rate limiting, strict input & file validation, CORS, secrets
@@ -70,13 +86,14 @@ No proprietary LLM APIs are used — generation runs entirely on **Ollama**
 │        ┌─────────────────┼──────────────────┬───────────────────┐          │
 │        ▼                 ▼                  ▼                   ▼            │
 │  EmbeddingProvider   LLMProvider        RedisCache        RRF fusion        │
-│  (SentenceTransf.)   (Ollama)           (search/emb)      (hybrid)          │
+│  (SentenceTransf.)   (pluggable)        (search/emb)      (hybrid)          │
 └─────────┬───────────────┬───────────────────┬───────────────────┬──────────┘
           │               │                   │                   │
           ▼               ▼                   ▼                   ▼
    ┌────────────┐   ┌────────────┐     ┌────────────┐      ┌────────────┐
-   │ Postgres   │   │  Ollama    │     │   Redis    │      │  RabbitMQ  │
-   │ + pgvector │   │  runtime   │     │  (cache)   │      │  (broker)  │
+   │ Postgres   │   │ LLM: local │     │   Redis    │      │  RabbitMQ  │
+   │ + pgvector │   │ Ollama OR  │     │  (cache +  │      │  (broker;  │
+   │            │   │ Qwen/Gemini│     │  broker)   │      │  optional) │
    └─────┬──────┘   └────────────┘     └────────────┘      └─────┬──────┘
          │                                                        │
          │                      Celery workers (queues)           │
@@ -92,8 +109,8 @@ No proprietary LLM APIs are used — generation runs entirely on **Ollama**
 
 **Request flow (chat):** `POST /chat` → `ChatService` resolves the conversation,
 `SearchService` retrieves context (semantic + keyword → RRF), `build_rag_messages`
-assembles the prompt, `OllamaProvider` generates the answer, and both turns are
-persisted with citations.
+assembles the prompt, the configured `LLMProvider` generates the answer, and both
+turns are persisted with citations.
 
 ---
 
@@ -137,7 +154,7 @@ app/
 ├── schemas/                    # Pydantic v2 request/response contracts
 ├── services/                   # business logic / orchestration
 ├── embeddings/                 # EmbeddingProvider → SentenceTransformerProvider
-├── llm/                        # LLMProvider → OllamaProvider
+├── llm/                        # LLMProvider → Ollama / OpenAI-compatible / Gemini / Bedrock
 ├── search/                     # Reciprocal Rank Fusion
 ├── prompts/                    # RAG prompt construction
 ├── telemetry/                  # Prometheus metrics + middleware
@@ -190,7 +207,8 @@ Key indexes:
 
 ### Prerequisites
 - Docker + Docker Compose (the only hard requirement for the full stack).
-- ~4 GB free RAM for Ollama + the embedding model.
+- RAM: ~4 GB with a **hosted** LLM (Qwen/Gemini/Bedrock); ~8 GB if running
+  **Ollama** locally. The embedding model needs ~1–1.5 GB either way.
 
 ### One-command startup
 
@@ -205,12 +223,16 @@ This starts PostgreSQL (pgvector), Redis, RabbitMQ, Ollama, the API, all three
 Celery workers, the beat scheduler and Prometheus. The API container runs
 `alembic upgrade head` on boot.
 
-Pull an LLM model into Ollama (first time only):
+If using **Ollama** (the default), pull a model the first time:
 
 ```bash
 make pull-model            # pulls $OLLAMA_MODEL (default: llama3)
 # or:  docker compose exec ollama ollama pull llama3
 ```
+
+> Prefer a hosted LLM? Set `LLM_PROVIDER=openai` (Qwen) / `gemini` / `bedrock`
+> with the matching key in `.env` — no model pull, no GPU. See
+> [Choosing an LLM provider](#choosing-an-llm-provider).
 
 Verify:
 
@@ -239,6 +261,60 @@ make worker     # Celery worker (all queues)
 
 ---
 
+## Choosing an LLM provider
+
+Set `LLM_PROVIDER` and the matching keys in `.env`. Everything else is identical.
+
+| Provider | `LLM_PROVIDER` | Key config | Notes |
+| --- | --- | --- | --- |
+| **Ollama** (local) | `ollama` | `OLLAMA_MODEL`, `OLLAMA_BASE_URL` | Private, free, needs RAM/GPU |
+| **Qwen / OpenAI-compatible** | `openai` | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | Works with OpenAI, Qwen/DashScope, OpenRouter, DeepSeek, vLLM |
+| **Google Gemini** | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` | Managed, free tier |
+| **AWS Bedrock** | `bedrock` | `BEDROCK_MODEL_ID`, `AWS_REGION` | Credentials via the standard AWS chain |
+
+Example — **Qwen cloud** (hosted, no GPU):
+
+```dotenv
+LLM_PROVIDER=openai
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=qwen-plus
+OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+```
+
+---
+
+## Deployment
+
+The full dev stack is `docker-compose.yml`. Two production variants are provided:
+
+| File | Stack | Use when |
+| --- | --- | --- |
+| `docker-compose.prod.yml` | Caddy (TLS) + Postgres + Redis + RabbitMQ + API (4 workers) + 3 Celery workers + beat + optional Ollama | Higher throughput / self-hosted LLM |
+| [`docker-compose.min.yml`](docker-compose.min.yml) | Caddy + Postgres + Redis + API (1 worker) + 1 combined worker (beat folded in) | **Minimum footprint** (~4 GB) with a hosted LLM |
+
+The minimal stack drops RabbitMQ (Redis is the broker) and holds a single copy of
+the embedding model in each of the API and worker — no GPU needed.
+
+```bash
+# On a fresh Ubuntu box (target ~4 GB RAM, e.g. t3.medium / Hetzner CX22)
+curl -fsSL https://get.docker.com | sh
+sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw --force enable
+
+git clone https://github.com/Pradeep-10x/AskVault.git && cd AskVault
+cp deploy/.env.prod.example .env
+# edit .env: DOMAIN, CORS_ORIGINS, SECRET_KEY, POSTGRES_PASSWORD,
+#            LLM_PROVIDER=openai + OPENAI_* (Qwen), etc.
+
+docker compose -f docker-compose.min.yml up -d --build
+curl https://<your-domain>/api/v1/health     # {"status":"ok"}
+```
+
+Point a DNS `A` record at the server first so Caddy can obtain a TLS certificate.
+Only ports 80/443 (and SSH) are exposed; Postgres/Redis stay on the internal
+network.
+
+---
+
 ## Environment variables
 
 All configuration is loaded from the environment via `app/config/settings.py`.
@@ -252,9 +328,14 @@ See [`.env.example`](.env.example) for the full annotated list. Highlights:
 | `RATE_LIMIT_DEFAULT` / `RATE_LIMIT_AUTH` | `100/minute` / `10/minute` | Rate limits |
 | `POSTGRES_*` | — | Database connection |
 | `REDIS_*`, `CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_TTL_SECONDS` | — | Cache |
-| `RABBITMQ_*` | — | Celery broker |
+| `RABBITMQ_*` | — | Celery broker (default) |
+| `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | — | Optional overrides — set to `redis://…` to drop RabbitMQ |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` | `BAAI/bge-small-en-v1.5` / `384` | Embeddings |
-| `LLM_PROVIDER` / `OLLAMA_MODEL` / `OLLAMA_BASE_URL` | `ollama` / `llama3` / … | LLM |
+| `LLM_PROVIDER` | `ollama` | LLM backend: `ollama` \| `openai` \| `gemini` \| `bedrock` |
+| `OLLAMA_MODEL` / `OLLAMA_BASE_URL` | `llama3` / … | Local Ollama (when `LLM_PROVIDER=ollama`) |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL` | — | OpenAI-compatible incl. Qwen/DashScope (`LLM_PROVIDER=openai`) |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Google Gemini (`LLM_PROVIDER=gemini`) |
+| `BEDROCK_MODEL_ID` / `AWS_REGION` | — | AWS Bedrock (`LLM_PROVIDER=bedrock`) |
 | `CHUNK_STRATEGY` / `CHUNK_SIZE` / `CHUNK_OVERLAP` | `recursive` / `800` / `120` | Chunking |
 | `SEARCH_DEFAULT_TOP_K` / `SEARCH_MAX_TOP_K` / `RRF_K` | `5` / `50` / `60` | Search |
 | `MAX_UPLOAD_SIZE_MB` | `25` | Upload guard |
