@@ -77,6 +77,8 @@ async def db_session() -> AsyncIterator:
     from sqlalchemy import text
 
     if not await _database_available(TEST_DB_URL):
+        if os.getenv("CI_REQUIRE_DATABASE"):
+            pytest.fail("PostgreSQL is required in CI")
         pytest.skip("PostgreSQL test database not available")
 
     engine = create_async_engine(TEST_DB_URL, poolclass=None)

@@ -36,7 +36,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-rag}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./scripts/init_pgvector.sql:/docker-entrypoint-initdb.d/init_pgvector.sql:ro
     ports:
       # Host 5433 -> container 5432 (host 5432 is used by a local PostgreSQL).
       # Internal services still connect via hostname "postgres" on 5432.

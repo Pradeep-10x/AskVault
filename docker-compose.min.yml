@@ -1,0 +1,114 @@
+# =========================================================
+# MINIMAL production stack — smallest possible footprint.
+#
+# Trims the full prod stack for a low-resource box (target: ~4 GB RAM):
+#   * No RabbitMQ — Redis is the Celery broker AND result backend AND cache.
+#   * ONE combined worker on all queues (indexing/embedding/ocr) at
+#     concurrency 1, with beat folded in (-B). One model copy instead of ~6.
+#   * API runs a single uvicorn worker (one model copy instead of 4).
+#   * No Ollama (LLM is hosted — Qwen/OpenAI-compatible, set in .env).
+#
+# Net: two processes hold the embedding model (api + worker) instead of ~10.
+#
+# Usage on the server:
+#   cp deploy/.env.prod.example .env      # edit secrets + DOMAIN, LLM_PROVIDER=openai
+#   docker compose -f docker-compose.min.yml up -d --build
+# =========================================================
+x-app-env: &app-env
+  env_file:
+    - .env
+  environment:
+    POSTGRES_HOST: postgres
+    REDIS_HOST: redis
+    # Redis replaces RabbitMQ as the broker (db 2) + result backend (db 3).
+    CELERY_BROKER_URL: redis://redis:6379/2
+    CELERY_RESULT_BACKEND: redis://redis:6379/3
+    # Keep native threads bounded so torch doesn't oversubscribe a 2-vCPU box.
+    OMP_NUM_THREADS: "1"
+    TOKENIZERS_PARALLELISM: "false"
+
+x-app-build: &app-build
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Cache + broker + result backend. Cap memory; broker/result keys are small
+    # and short-lived, cache entries are evictable.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Single worker: all three queues + embedded beat scheduler (-B).
+  worker:
+    <<: [*app-build, *app-env]
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app.celery_app worker -B -Q indexing,embedding,ocr -n worker@%h --concurrency=1 -l info
+    volumes:
+      - upload_data:/app/storage/uploads
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  upload_data:
+  hf_cache:
+  caddy_data:
+  caddy_config:

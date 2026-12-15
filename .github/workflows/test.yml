@@ -1,0 +1,28 @@
+name: Test
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag_password
+          POSTGRES_DB: rag_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U rag -d rag_test" --health-interval 5s --health-retries 12
+    env:
+      POSTGRES_DB: rag_test
+      TEST_DATABASE_URL: postgresql+asyncpg://rag:rag_password@localhost:5432/rag_test
+      EMBEDDING_DIMENSION: '8'
+      CI_REQUIRE_DATABASE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: alembic upgrade head
+      - run: python -m pytest
