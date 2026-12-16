@@ -22,6 +22,7 @@ from app.embeddings.base import EmbeddingProvider
 from app.embeddings.factory import get_embedding_provider
 from app.models.chunk import Chunk
 from app.models.embedding import Embedding
+from app.repositories.project import ProjectRepository
 from app.repositories.chunk import ChunkRepository
 from app.repositories.document import DocumentRepository
 from app.utils.chunking import chunk_text
@@ -104,6 +105,7 @@ class IndexingService:
         await self.documents.set_status(
             document, DocumentStatus.READY, chunk_count=len(chunk_models)
         )
+        await ProjectRepository(self.session).advance_index(document.project_id)
         logger.info(
             "indexing_completed",
             document_id=str(document_id),

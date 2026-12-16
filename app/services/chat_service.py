@@ -86,6 +86,7 @@ class ChatService:
         conversation = await self.conversations.get_with_messages(conversation_id, user.id)
         if conversation is None:
             raise NotFoundError("Conversation not found")
+        await self.projects.get_for_user(conversation.project_id, user)
         return conversation
 
     # ----------------------------------------------------------- retrieval

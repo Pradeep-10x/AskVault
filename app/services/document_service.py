@@ -16,6 +16,7 @@ from app.core.enums import DocumentStatus
 from app.core.logging import get_logger
 from app.models.document import Document
 from app.models.user import User
+from app.repositories.project import ProjectRepository
 from app.repositories.chunk import ChunkRepository
 from app.repositories.document import DocumentRepository
 from app.services.project_service import ProjectService
@@ -108,4 +109,5 @@ class DocumentService:
         await self.chunks.delete_for_document(document.id)
         storage.delete_file(document.storage_path)
         await self.documents.soft_delete(document)
+        await ProjectRepository(self.session).advance_index(document.project_id)
         logger.info("document_deleted", document_id=str(document.id))

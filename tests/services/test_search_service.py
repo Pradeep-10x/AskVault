@@ -50,6 +50,9 @@ def _row(name: str, idx: int) -> RetrievedRow:
 
 def _make_service(repo: StubSearchRepo) -> SearchService:
     service = SearchService.__new__(SearchService)
+    from unittest.mock import AsyncMock
+    service.session = AsyncMock()
+    service.session.scalar.return_value = 0
     service.repo = repo  # type: ignore[attr-defined]
     service.embedder = FakeEmbeddingProvider()  # type: ignore[attr-defined]
     service.cache = FakeCache()  # type: ignore[attr-defined]
@@ -105,3 +108,14 @@ async def test_results_are_cached_on_second_call() -> None:
     assert cached_second is True
     # Repo hit only once; the second call was served from cache.
     assert repo.semantic_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_removed_passage_is_not_returned_from_warm_cache() -> None:
+    repo = StubSearchRepo([_row("removed", 0)], [])
+    service = _make_service(repo)
+    project = uuid.uuid4()
+    await service.search(project, "same question")
+    service.session.scalar.return_value = 1
+    repo._semantic = []
+    assert await service.search(project, "same question") == ([], False)

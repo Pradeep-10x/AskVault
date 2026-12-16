@@ -8,10 +8,19 @@ from app.models.project import Project
 from app.repositories.base import BaseRepository
 
 
+from sqlalchemy import update
+
+
 class ProjectRepository(BaseRepository[Project]):
     """Data access for :class:`Project`."""
 
     model = Project
+
+    async def advance_index(self, project_id: uuid.UUID) -> None:
+        await self.session.execute(
+            update(Project).where(Project.id == project_id)
+            .values(index_revision=Project.index_revision + 1)
+        )
 
     async def get_owned(
         self,

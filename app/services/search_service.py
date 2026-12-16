@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -18,6 +19,7 @@ from app.core.enums import SearchType
 from app.core.logging import get_logger
 from app.embeddings.base import EmbeddingProvider
 from app.embeddings.factory import get_embedding_provider
+from app.models.project import Project
 from app.repositories.search import RetrievedRow, SearchRepository
 from app.schemas.search import SearchResult
 from app.search.fusion import reciprocal_rank_fusion
@@ -62,8 +64,16 @@ class SearchService:
         document_ids: Sequence[uuid.UUID] | None = None,
     ) -> tuple[list[SearchResult], bool]:
         """Run a search. Returns ``(results, served_from_cache)``."""
+        revision = await self.session.scalar(
+            select(Project.index_revision).where(Project.id == project_id, Project.deleted_at.is_(None))
+        )
+        if revision is None:
+            return [], False
         cache_key = RedisCache.make_key(
             "search",
+            revision,
+            self.embedder.model_name,
+            settings.rrf_k,
             project_id,
             search_type.value,
             top_k,
