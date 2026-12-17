@@ -9,6 +9,9 @@ callers.
 from __future__ import annotations
 
 import hashlib
+from typing import BinaryIO
+
+from app.core.exceptions import UnprocessableFileError
 import uuid
 from pathlib import Path
 
@@ -45,3 +48,27 @@ def delete_file(path: str) -> None:
 
 def read_file(path: str) -> bytes:
     return Path(path).read_bytes()
+
+
+def store_upload(source: BinaryIO, destination: Path, extension: str) -> tuple[str, int]:
+    """Copy the spooled upload with bounded memory, then validate before publishing."""
+    from tempfile import NamedTemporaryFile
+    from app.utils.file_validation import verify_format
+
+    digest = hashlib.sha256()
+    size = 0
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
+        path = Path(temp.name)
+        try:
+            while block := source.read(256 * 1024):
+                size += len(block)
+                if size > settings.max_upload_size_bytes:
+                    raise UnprocessableFileError("Upload exceeds size limit")
+                digest.update(block)
+                temp.write(block)
+            temp.close()
+            verify_format(path, extension)
+            path.replace(destination)
+        finally:
+            path.unlink(missing_ok=True)
+    return digest.hexdigest(), size

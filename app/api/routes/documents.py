@@ -32,14 +32,13 @@ async def upload_document(
     file: UploadFile = File(...),
 ) -> DocumentUploadResponse:
     """Upload a document and queue it for asynchronous indexing."""
-    content = await file.read()
     service = DocumentService(session)
     document = await service.upload(
         project_id,
         current_user,
         filename=file.filename or "upload",
         content_type=file.content_type,
-        content=content,
+        file=file,
     )
     # Commit the pending row before dispatching the task.
     await session.commit()

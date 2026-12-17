@@ -8,6 +8,8 @@ generation never happens inside a request.
 from __future__ import annotations
 
 import uuid
+from asyncio import to_thread
+from fastapi import UploadFile
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,7 +44,7 @@ class DocumentService:
         *,
         filename: str,
         content_type: str | None,
-        content: bytes,
+        file: UploadFile,
     ) -> Document:
         """Validate and persist an upload, returning the pending document row.
 
@@ -53,27 +55,33 @@ class DocumentService:
         # Ownership check (raises if the project isn't the user's).
         await self.projects.get_for_user(project_id, user)
 
-        validated = validate_upload(filename, content_type, len(content))
+        validated = validate_upload(filename, content_type, file.size if file.size is not None else 1)
         destination = storage.build_storage_path(project_id, validated.safe_filename)
-        checksum = storage.write_file(destination, content)
+        checksum, size_bytes = await to_thread(
+            storage.store_upload, file.file, destination, validated.extension
+        )
 
         document = Document(
             project_id=project_id,
             filename=validated.filename,
             storage_path=str(destination),
             mime_type=validated.mime_type,
-            size_bytes=validated.size_bytes,
+            size_bytes=size_bytes,
             checksum=checksum,
             status=DocumentStatus.PROCESSING,
             uploaded_at=datetime.now(UTC),
         )
-        document = await self.documents.add(document)
+        try:
+            document = await self.documents.add(document)
+        except Exception:
+            storage.delete_file(str(destination))
+            raise
         logger.info(
             "document_uploaded",
             document_id=str(document.id),
             project_id=str(project_id),
             mime_type=validated.mime_type,
-            size_bytes=validated.size_bytes,
+            size_bytes=size_bytes,
         )
         return document
 

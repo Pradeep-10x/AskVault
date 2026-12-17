@@ -75,3 +75,33 @@ def validate_upload(filename: str, content_type: str | None, size_bytes: int) ->
         size_bytes=size_bytes,
         is_image=mime.startswith(IMAGE_MIME_PREFIX),
     )
+
+
+def verify_format(path, extension: str) -> None:
+    """Reject mislabeled binary files before passing them to indexing workers."""
+    import zipfile
+    from PIL import Image
+
+    if not path.stat().st_size:
+        raise UnprocessableFileError("Uploaded file is empty")
+    try:
+        if extension in {"txt", "md"}:
+            with path.open(encoding="utf-8-sig") as stream:
+                while block := stream.read(65536):
+                    if "\x00" in block:
+                        raise ValueError
+        elif extension == "pdf":
+            with path.open("rb") as stream:
+                if stream.read(5) != b"%PDF-":
+                    raise ValueError
+        elif extension == "docx":
+            with zipfile.ZipFile(path) as archive:
+                if "word/document.xml" not in archive.namelist():
+                    raise ValueError
+        else:
+            with Image.open(path) as image:
+                if image.format != {"jpg": "JPEG"}.get(extension, extension.upper()):
+                    raise ValueError
+                image.verify()
+    except (ValueError, OSError, SyntaxError, zipfile.BadZipFile, Image.DecompressionBombError) as exc:
+        raise UnprocessableFileError("File contents do not match the declared format") from exc

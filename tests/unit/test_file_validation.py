@@ -42,3 +42,16 @@ def test_sanitize_filename_removes_unsafe_chars() -> None:
     assert sanitize_filename("../../etc/passwd") == "etc_passwd"
     assert sanitize_filename("my file (1).pdf") == "my_file_1_.pdf"
     assert sanitize_filename("") == "upload"
+
+
+def test_spooled_upload_is_checked_before_publication(tmp_path):
+    from io import BytesIO
+    from app.utils.storage import store_upload
+
+    target = tmp_path / "document"
+    with pytest.raises(UnprocessableFileError):
+        store_upload(BytesIO(b"fake PDF"), target, "pdf")
+    assert list(tmp_path.iterdir()) == []
+    _, size = store_upload(BytesIO(b"hello"), target, "txt")
+    assert size == 5
+    assert target.read_bytes() == b"hello"
