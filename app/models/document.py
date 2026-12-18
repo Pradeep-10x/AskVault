@@ -33,6 +33,12 @@ class Document(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
         nullable=False,
     )
 
+    job_id: Mapped[uuid.UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=uuid.uuid4)
+    dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    failure_kind: Mapped[str | None] = mapped_column(String(32))
+    replaces_id: Mapped[uuid.UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(128), nullable=False)

@@ -1,9 +1,4 @@
-"""Document upload and management routes.
-
-The upload handler validates + stores the file, commits the pending document row,
-and only then dispatches the asynchronous indexing task — guaranteeing a worker
-never receives an id for a document that was rolled back.
-"""
+"""Document management and durable indexing requests."""
 
 from __future__ import annotations
 
@@ -30,6 +25,7 @@ async def upload_document(
     current_user: CurrentUser,
     project_id: uuid.UUID = Form(...),
     file: UploadFile = File(...),
+    replaces_id: uuid.UUID | None = Form(None),
 ) -> DocumentUploadResponse:
     """Upload a document and queue it for asynchronous indexing."""
     service = DocumentService(session)
@@ -39,20 +35,38 @@ async def upload_document(
         filename=file.filename or "upload",
         content_type=file.content_type,
         file=file,
+        replaces_id=replaces_id,
     )
-    # Commit the pending row before dispatching the task.
+    return await dispatch(session, document)
+
+
+async def dispatch(session, document) -> DocumentUploadResponse:
+    from asyncio import to_thread
+    from app.workers.tasks.maintenance import publish
+
     await session.commit()
-
-    # Import here to avoid importing Celery (and its broker connection) at module
-    # load time in contexts that don't need it (e.g. unit tests).
-    from app.workers.tasks.indexing import index_document_task
-
-    task = index_document_task.delay(str(document.id))
-
+    await to_thread(publish, str(document.id), str(document.job_id))
     return DocumentUploadResponse(
-        document=DocumentRead.model_validate(document),
-        task_id=task.id,
+        document=DocumentRead.model_validate(document), task_id=str(document.job_id)
     )
+
+
+@router.post("/{document_id}/retry", status_code=202)
+async def retry(document_id: uuid.UUID, session: SessionDep, current_user: CurrentUser) -> DocumentUploadResponse:
+    from datetime import UTC, datetime, timedelta
+    from app.core.exceptions import ConflictError
+
+    service = DocumentService(session)
+    await service.get_for_user(document_id, current_user)
+    document = await service.documents.lock_active(document_id)
+    if document is None or document.status != DocumentStatus.FAILED:
+        raise ConflictError("Only failed documents can be retried")
+    document.status = DocumentStatus.PROCESSING
+    document.error_message = document.failure_kind = None
+    document.attempts = 0
+    document.job_id = uuid.uuid4()
+    document.dispatch_at = datetime.now(UTC) + timedelta(minutes=2)
+    return await dispatch(session, document)
 
 
 @router.get("", response_model=PaginatedResponse[DocumentRead])

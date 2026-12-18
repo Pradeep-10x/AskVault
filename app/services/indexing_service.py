@@ -46,12 +46,19 @@ class IndexingService:
         self.chunks = ChunkRepository(session)
         self.embedder = embedding_provider or get_embedding_provider()
 
-    async def index_document(self, document_id: uuid.UUID) -> int:
+    async def index_document(self, document_id: uuid.UUID, job_id: str | None = None) -> int | None:
         """Run the pipeline for a document; returns the number of chunks stored."""
-        document = await self.documents.get(document_id)
+        document = await self.documents.lock_active(document_id)
         if document is None:
             raise NotFoundError(f"Document {document_id} not found")
 
+        from datetime import UTC, datetime
+        if job_id and document.attempts and document.dispatch_at and document.dispatch_at > datetime.now(UTC):
+            # A scheduled retry receives a fresh delivery after its backoff.
+            if document.failure_kind == "transient":
+                return None
+        if job_id and (str(document.job_id) != job_id or document.status != DocumentStatus.PROCESSING):
+            return None
         logger.info("indexing_started", document_id=str(document_id))
         await self.documents.set_status(document, DocumentStatus.PROCESSING)
 
@@ -105,6 +112,14 @@ class IndexingService:
         await self.documents.set_status(
             document, DocumentStatus.READY, chunk_count=len(chunk_models)
         )
+        if document.replaces_id:
+            previous = await self.documents.lock_active(document.replaces_id)
+            if previous is None or previous.project_id != document.project_id:
+                raise UnprocessableFileError("This version has already been replaced or removed")
+            await self.chunks.delete_for_document(previous.id)
+            await self.documents.soft_delete(previous)
+        document.dispatch_at = None
+        document.attempts += 1
         await ProjectRepository(self.session).advance_index(document.project_id)
         logger.info(
             "indexing_completed",
@@ -113,11 +128,19 @@ class IndexingService:
         )
         return len(chunk_models)
 
-    async def mark_failed(self, document_id: uuid.UUID, error: str) -> None:
-        """Record a terminal failure for a document."""
-        document = await self.documents.get(document_id)
-        if document is not None:
-            await self.documents.set_status(
-                document, DocumentStatus.FAILED, error_message=error[:2000]
-            )
-            logger.error("indexing_failed", document_id=str(document_id), error=error)
+    async def record_failure(self, document_id: uuid.UUID, job_id: str | None,
+                             error: str, permanent: bool) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        document = await self.documents.lock_active(document_id)
+        if not document or document.status != DocumentStatus.PROCESSING:
+            return
+        if job_id and str(document.job_id) != job_id:
+            return
+        document.attempts += 1
+        document.failure_kind = "permanent" if permanent else "transient"
+        if permanent or document.attempts >= 4:
+            document.dispatch_at = None
+            await self.documents.set_status(document, DocumentStatus.FAILED, error_message=error[:2000])
+        else:
+            document.dispatch_at = datetime.now(UTC) + timedelta(seconds=30 * 2 ** document.attempts)

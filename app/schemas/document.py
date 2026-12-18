@@ -16,6 +16,11 @@ class DocumentRead(ORMModel):
 
     id: uuid.UUID
     project_id: uuid.UUID
+    version: int = 1
+    replaces_id: uuid.UUID | None = None
+    attempts: int = 0
+    failure_kind: str | None = None
+    dispatch_at: datetime | None = None
     filename: str
     mime_type: str
     size_bytes: int

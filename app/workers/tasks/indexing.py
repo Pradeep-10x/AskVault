@@ -34,7 +34,7 @@ _PERMANENT_ERRORS = (UnprocessableFileError, NotFoundError)
     acks_late=True,
     queue="indexing",
 )
-def index_document_task(self: Task, document_id: str) -> dict:
+def index_document_task(self: Task, document_id: str, job_id: str | None = None) -> dict:
     """Index a single document end-to-end.
 
     Retries transient failures (e.g. the embedding backend being briefly
@@ -47,31 +47,19 @@ def index_document_task(self: Task, document_id: str) -> dict:
 
     try:
         chunk_count = run_async_task(
-            lambda session: IndexingService(session).index_document(doc_uuid)
+            lambda session: IndexingService(session).index_document(doc_uuid, job_id)
         )
-    except _PERMANENT_ERRORS as exc:
-        _mark_failed(doc_uuid, str(exc))
-        observe_indexing("failed", time.perf_counter() - start)
-        logger.error("index_task_permanent_failure", document_id=document_id, error=str(exc))
-        return {"document_id": document_id, "status": "failed", "reason": str(exc)}
-    except Exception as exc:  # transient — retry with backoff
-        observe_indexing("retry", time.perf_counter() - start)
-        if self.request.retries >= self.max_retries:
-            _mark_failed(doc_uuid, str(exc))
-            observe_indexing("failed", time.perf_counter() - start)
-            logger.error(
-                "index_task_exhausted_retries", document_id=document_id, error=str(exc)
-            )
-            return {"document_id": document_id, "status": "failed", "reason": str(exc)}
-        countdown = 2 ** self.request.retries * self.default_retry_delay
-        logger.warning(
-            "index_task_retry",
-            document_id=document_id,
-            error=str(exc),
-            countdown=countdown,
+    except Exception as exc:
+        permanent = isinstance(exc, _PERMANENT_ERRORS)
+        run_async_task(
+            lambda session: IndexingService(session).record_failure(doc_uuid, job_id, str(exc), permanent)
         )
-        raise self.retry(exc=exc, countdown=countdown) from exc
+        outcome = "failed" if permanent else "retry"
+        observe_indexing(outcome, time.perf_counter() - start)
+        return {"document_id": document_id, "status": outcome, "reason": str(exc)}
 
+    if chunk_count is None:
+        return {"document_id": document_id, "status": "skipped"}
     observe_indexing("success", time.perf_counter() - start)
     logger.info("index_task_completed", document_id=document_id, chunks=chunk_count)
     return {"document_id": document_id, "status": "ready", "chunks": chunk_count}
@@ -81,13 +69,3 @@ def index_document_task(self: Task, document_id: str) -> dict:
 def reindex_document_task(document_id: str) -> dict:
     """Public alias to re-run indexing for an already-uploaded document."""
     return index_document_task.run(document_id)  # type: ignore[attr-defined]
-
-
-def _mark_failed(document_id: uuid.UUID, error: str) -> None:
-    """Persist a FAILED status for the document (best effort)."""
-    try:
-        run_async_task(
-            lambda session: IndexingService(session).mark_failed(document_id, error)
-        )
-    except Exception:  # pragma: no cover - defensive; never mask original error
-        logger.exception("failed_to_mark_document_failed", document_id=str(document_id))

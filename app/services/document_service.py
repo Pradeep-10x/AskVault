@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from asyncio import to_thread
 from fastapi import UploadFile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +45,7 @@ class DocumentService:
         filename: str,
         content_type: str | None,
         file: UploadFile,
+        replaces_id: uuid.UUID | None = None,
     ) -> Document:
         """Validate and persist an upload, returning the pending document row.
 
@@ -54,6 +55,13 @@ class DocumentService:
         """
         # Ownership check (raises if the project isn't the user's).
         await self.projects.get_for_user(project_id, user)
+
+        previous = None
+        if replaces_id:
+            previous = await self.documents.get_in_project(replaces_id, project_id)
+            if previous is None or previous.status != DocumentStatus.READY:
+                from app.core.exceptions import ConflictError
+                raise ConflictError("Choose an active indexed document to replace")
 
         validated = validate_upload(filename, content_type, file.size if file.size is not None else 1)
         destination = storage.build_storage_path(project_id, validated.safe_filename)
@@ -69,6 +77,9 @@ class DocumentService:
             size_bytes=size_bytes,
             checksum=checksum,
             status=DocumentStatus.PROCESSING,
+            replaces_id=replaces_id,
+            version=previous.version + 1 if previous else 1,
+            dispatch_at=datetime.now(UTC) + timedelta(minutes=2),
             uploaded_at=datetime.now(UTC),
         )
         try:
@@ -112,10 +123,14 @@ class DocumentService:
         return items, total
 
     async def delete(self, document_id: uuid.UUID, user: User) -> None:
-        document = await self.get_for_user(document_id, user)
+        await self.get_for_user(document_id, user)
+        document = await self.documents.lock_active(document_id)
+        if document is None:
+            from app.core.exceptions import NotFoundError
+            raise NotFoundError("Document not found")
         # Remove derived data and the stored original, then soft-delete the row.
         await self.chunks.delete_for_document(document.id)
-        storage.delete_file(document.storage_path)
+        document.dispatch_at = None
         await self.documents.soft_delete(document)
         await ProjectRepository(self.session).advance_index(document.project_id)
         logger.info("document_deleted", document_id=str(document.id))

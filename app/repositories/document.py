@@ -17,6 +17,10 @@ class DocumentRepository(BaseRepository[Document]):
 
     model = Document
 
+    async def lock_active(self, document_id: uuid.UUID) -> Document | None:
+        stmt = self._base_select().where(Document.id == document_id).with_for_update()
+        return await self.session.scalar(stmt.execution_options(populate_existing=True))
+
     async def get_in_project(
         self,
         document_id: uuid.UUID,

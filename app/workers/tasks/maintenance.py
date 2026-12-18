@@ -1,48 +1,72 @@
-"""Periodic maintenance tasks driven by Celery beat.
+"""Redispatch unacknowledged jobs. Workers serialize on the document row."""
 
-``retry_failed_documents`` requeues documents left in the FAILED state so a
-transient outage (embedding backend down, database blip) self-heals without
-manual intervention. It is deliberately conservative: it only requeues, never
-deletes, and is bounded per run.
-"""
+from datetime import UTC, datetime, timedelta
 
-from __future__ import annotations
-
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DocumentStatus
 from app.core.logging import get_logger
 from app.models.document import Document
+from app.models.project import Project
 from app.workers.celery_app import celery_app
 from app.workers.runtime import run_async_task
 
 logger = get_logger(__name__)
 
-_MAX_REQUEUE_PER_RUN = 50
+
+def publish(document_id: str, job_id: str) -> bool:
+    from app.workers.tasks.indexing import index_document_task
+
+    try:
+        index_document_task.apply_async(args=[document_id, job_id], task_id=job_id, retry=False)
+        return True
+    except Exception:
+        logger.exception("dispatch_deferred", document_id=document_id)
+        return False
 
 
-async def _collect_failed_ids(session: AsyncSession) -> list[str]:
+async def claim_due(session: AsyncSession) -> list[tuple[str, str]]:
+    now = datetime.now(UTC)
     stmt = (
-        select(Document.id)
-        .where(Document.status == DocumentStatus.FAILED, Document.deleted_at.is_(None))
-        .order_by(Document.updated_at.asc())
-        .limit(_MAX_REQUEUE_PER_RUN)
+        select(Document).join(Project)
+        .where(Document.status == DocumentStatus.PROCESSING, Document.deleted_at.is_(None),
+               Project.deleted_at.is_(None), Document.dispatch_at <= now)
+        .order_by(Document.dispatch_at).limit(50).with_for_update(of=Document, skip_locked=True)
     )
-    result = await session.execute(stmt)
-    return [str(row) for row in result.scalars().all()]
+    jobs = []
+    for doc in (await session.scalars(stmt)).all():
+        doc.failure_kind = None
+        doc.dispatch_at = now + timedelta(minutes=5)
+        jobs.append((str(doc.id), str(doc.job_id)))
+    return jobs
+
+
+async def purge_deleted(session: AsyncSession) -> None:
+    """Remove files first so an unlink failure can be retried on the next run."""
+    from pathlib import Path
+    from sqlalchemy import or_
+
+    deleted_projects = select(Project.id).where(Project.deleted_at.is_not(None))
+    stmt = select(Document).where(or_(
+        Document.deleted_at.is_not(None), Document.project_id.in_(deleted_projects)
+    )).limit(50).with_for_update(skip_locked=True)
+    for doc in (await session.scalars(stmt)).all():
+        try:
+            Path(doc.storage_path).unlink(missing_ok=True)
+        except OSError:
+            logger.exception("unlink_failed", document_id=str(doc.id))
+            continue
+        await session.delete(doc)
+    await session.flush()
+    await session.execute(delete(Project).where(
+        Project.deleted_at.is_not(None), ~Project.documents.any()
+    ))
 
 
 @celery_app.task(name="tasks.retry_failed_documents", queue="indexing")
 def retry_failed_documents_task() -> dict:
-    """Requeue indexing for documents currently in the FAILED state."""
-    # Import here to avoid a circular import at module load time.
-    from app.workers.tasks.indexing import index_document_task
-
-    failed_ids = run_async_task(_collect_failed_ids)
-    for document_id in failed_ids:
-        index_document_task.delay(document_id)
-
-    if failed_ids:
-        logger.info("requeued_failed_documents", count=len(failed_ids))
-    return {"requeued": len(failed_ids)}
+    jobs = run_async_task(claim_due)
+    published = sum(publish(*job) for job in jobs)
+    run_async_task(purge_deleted)
+    return {"requeued": published}

@@ -22,6 +22,7 @@ from app.core.logging import configure_logging
 celery_app = Celery("rag")
 
 celery_app.conf.update(
+    imports=("app.workers.tasks.indexing", "app.workers.tasks.maintenance"),
     broker_url=settings.celery_broker_url,
     result_backend=settings.celery_result_backend,
     task_serializer="json",
@@ -54,7 +55,7 @@ celery_app.conf.update(
     beat_schedule={
         "retry-failed-documents": {
             "task": "tasks.retry_failed_documents",
-            "schedule": 300.0,  # every 5 minutes
+            "schedule": 30.0,
         },
     },
 )
