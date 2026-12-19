@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=120, ge=0)
 
     # ---------------------------------------------------------------- search
+    reranker_model: str = ""
+    rewrite_followups: bool = True
+    hybrid_candidates: int = Field(default=20, ge=1, le=200)
     search_default_top_k: int = Field(default=5, ge=1)
     search_max_top_k: int = Field(default=50, ge=1)
     rrf_k: int = Field(default=60, ge=1)

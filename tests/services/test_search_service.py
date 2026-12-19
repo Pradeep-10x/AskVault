@@ -119,3 +119,11 @@ async def test_removed_passage_is_not_returned_from_warm_cache() -> None:
     service.session.scalar.return_value = 1
     repo._semantic = []
     assert await service.search(project, "same question") == ([], False)
+
+
+@pytest.mark.asyncio
+async def test_candidate_rank_survives_fusion():
+    shared = _row("shared", 1)
+    service = _make_service(StubSearchRepo([_row("a", 0), shared], [shared]))
+    results, _ = await service.search(uuid.uuid4(), "q", top_k=1)
+    assert [(r.semantic_rank, r.keyword_rank) for r in results] == [(2, 1)]

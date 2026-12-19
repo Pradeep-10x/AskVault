@@ -74,6 +74,8 @@ class SearchService:
             revision,
             self.embedder.model_name,
             settings.rrf_k,
+            settings.hybrid_candidates,
+            settings.reranker_model,
             project_id,
             search_type.value,
             top_k,
@@ -128,12 +130,13 @@ class SearchService:
         Each list is over-fetched (``top_k`` from each) so fusion has enough
         candidates to reorder before truncating to the requested ``top_k``.
         """
+        candidates = max(top_k, settings.hybrid_candidates)
         vector = await self.embed_query_cached(query)
         semantic_rows = await self.repo.semantic_search(
-            project_id, vector, top_k=top_k, document_ids=document_ids
+            project_id, vector, top_k=candidates, document_ids=document_ids
         )
         keyword_rows = await self.repo.keyword_search(
-            project_id, query, top_k=top_k, document_ids=document_ids
+            project_id, query, top_k=candidates, document_ids=document_ids
         )
 
         semantic_ranked = [(row.chunk_id, row) for row in semantic_rows]
@@ -142,9 +145,22 @@ class SearchService:
         fused = reciprocal_rank_fusion(
             [semantic_ranked, keyword_ranked],
             k=settings.rrf_k,
-            top_k=top_k,
+            top_k=max(top_k, 10) if settings.reranker_model else top_k,
         )
-        return [self._to_result(item.item, item.score) for item in fused]
+        semantic = {row.chunk_id: i for i, row in enumerate(semantic_rows, 1)}
+        keyword = {row.chunk_id: i for i, row in enumerate(keyword_rows, 1)}
+        results = []
+        for item in fused:
+            result = self._to_result(item.item, item.score)
+            result.semantic_rank = semantic.get(result.chunk_id)
+            result.keyword_rank = keyword.get(result.chunk_id)
+            results.append(result)
+        if settings.reranker_model and results:
+            from asyncio import to_thread
+            from app.search.rerank import rerank
+
+            return await to_thread(rerank, query, results, top_k)
+        return results
 
     @staticmethod
     def _to_result(row: RetrievedRow, score: float) -> SearchResult:

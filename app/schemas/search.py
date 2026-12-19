@@ -38,6 +38,9 @@ class SearchResult(BaseModel):
     content: str
     score: float
     chunk_index: int
+    semantic_rank: int | None = None
+    keyword_rank: int | None = None
+    rerank_score: float | None = None
 
 
 class SearchResponse(BaseModel):
@@ -48,3 +51,4 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
     count: int
     cached: bool = False
+    duration_ms: float = 0

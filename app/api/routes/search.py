@@ -45,4 +45,5 @@ async def search(
         results=results,
         count=len(results),
         cached=cached,
+        duration_ms=round((time.perf_counter() - start) * 1000, 2),
     )
