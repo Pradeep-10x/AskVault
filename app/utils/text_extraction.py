@@ -76,3 +76,13 @@ def _extract_image(path: Path) -> str:
         text = pytesseract.image_to_string(image, lang=settings.ocr_language)
     logger.info("ocr_extracted", path=str(path), chars=len(text))
     return text
+
+
+def extract_pages(path: str, extension: str):
+    if extension != "pdf":
+        yield None, extract_text(path, extension)
+        return
+    from pypdf import PdfReader
+
+    for number, page in enumerate(PdfReader(path).pages, 1):
+        yield number, page.extract_text() or ""

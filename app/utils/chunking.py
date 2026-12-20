@@ -31,6 +31,7 @@ class TextChunk:
     index: int
     content: str
     token_count: int
+    location: dict | None = None
 
 
 def chunk_text(
@@ -148,3 +149,35 @@ def _carry_overlap(current: list[str], overlap: int) -> tuple[list[str], int]:
         carried.insert(0, piece)
         length += len(piece) + 1
     return carried, length
+
+
+def source_chunks(pages, fits=None) -> list[TextChunk]:
+    """Offsets refer to the cleaned page, numbered from one for PDFs."""
+    from app.utils.text_cleaning import clean_text
+
+    chunks = []
+    for page, raw in pages:
+        text = clean_text(raw)
+        start = 0
+        while start < len(text):
+            end = min(len(text), start + settings.chunk_size)
+            if end < len(text) and settings.chunk_strategy != ChunkStrategy.FIXED:
+                for separator in ("\n\n", "\n", ". ", " "):
+                    boundary = text.rfind(separator, start + (end-start)//2, end)
+                    if boundary > start:
+                        end = boundary + len(separator)
+                        break
+            while fits and not fits(text[start:end]):
+                if end - start <= 1:
+                    raise ValueError("Embedding model cannot encode a single character")
+                end = start + (end - start) // 2
+            content = text[start:end]
+            if content.strip():
+                headings = re.findall(r"^#{1,6} (.+)$", text[:end], re.M)
+                location = {"page": page, "start": start, "end": end,
+                            "section": headings[-1][:160] if headings else None}
+                chunks.append(TextChunk(len(chunks), content, estimate_tokens(content), location))
+            if end == len(text):
+                break
+            start = end - min(settings.chunk_overlap, (end - start) // 2)
+    return chunks

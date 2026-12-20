@@ -83,6 +83,10 @@ class SentenceTransformerProvider(EmbeddingProvider):
         return self._model
 
     # ------------------------------------------------------------- encode
+    def fits_document(self, text: str) -> bool:
+        model = self._get_model()
+        return len(model.tokenizer.encode(text, truncation=False)) <= model.max_seq_length
+
     def _encode(self, texts: Sequence[str], *, normalize: bool = True) -> list[list[float]]:
         model = self._get_model()
         vectors = model.encode(

@@ -37,6 +37,8 @@ class SearchResult(BaseModel):
     document_name: str
     content: str
     score: float
+    location: dict | None = None
+    version: int = 1
     chunk_index: int
     semantic_rank: int | None = None
     keyword_rank: int | None = None

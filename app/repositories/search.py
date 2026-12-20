@@ -30,6 +30,8 @@ class RetrievedRow:
     content: str
     chunk_index: int
     score: float
+    location: dict | None = None
+    version: int = 1
 
 
 class SearchRepository:
@@ -59,6 +61,7 @@ class SearchRepository:
                 c.document_id   AS document_id,
                 d.filename      AS document_name,
                 c.content       AS content,
+                c.location, d.version,
                 c.chunk_index   AS chunk_index,
                 1 - (e.vector <=> CAST(:qvec AS vector)) AS score
             FROM embeddings e
@@ -87,6 +90,7 @@ class SearchRepository:
                 c.document_id AS document_id,
                 d.filename    AS document_name,
                 c.content     AS content,
+                c.location, d.version,
                 c.chunk_index AS chunk_index,
                 ts_rank_cd(c.content_tsv, plainto_tsquery('english', :query)) AS score
             FROM chunks c
@@ -145,6 +149,8 @@ class SearchRepository:
             document_id=mapping["document_id"],
             document_name=mapping["document_name"],
             content=mapping["content"],
+            location=mapping["location"],
+            version=mapping["version"],
             chunk_index=mapping["chunk_index"],
             score=float(mapping["score"]) if mapping["score"] is not None else 0.0,
         )

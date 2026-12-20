@@ -25,10 +25,10 @@ from app.models.embedding import Embedding
 from app.repositories.project import ProjectRepository
 from app.repositories.chunk import ChunkRepository
 from app.repositories.document import DocumentRepository
-from app.utils.chunking import chunk_text
+from app.utils.chunking import source_chunks
 from app.utils.file_validation import SUPPORTED_MIME_TYPES
 from app.utils.text_cleaning import clean_text
-from app.utils.text_extraction import extract_text
+from app.utils.text_extraction import extract_pages
 
 logger = get_logger(__name__)
 
@@ -69,13 +69,10 @@ class IndexingService:
         extension = SUPPORTED_MIME_TYPES.get(document.mime_type)
         if extension is None:
             raise UnprocessableFileError(f"Unsupported mime type: {document.mime_type}")
-        raw_text = extract_text(document.storage_path, extension)
-        cleaned = clean_text(raw_text)
-        if not cleaned:
-            raise UnprocessableFileError("No extractable text found in document")
-
-        # 3. Chunk.
-        text_chunks = chunk_text(cleaned)
+        text_chunks = source_chunks(
+            extract_pages(document.storage_path, extension),
+            getattr(self.embedder, "fits_document", None),
+        )
         if not text_chunks:
             raise UnprocessableFileError("Document produced no chunks")
 
@@ -92,6 +89,7 @@ class IndexingService:
                     chunk_index=tc.index,
                     content=tc.content,
                     token_count=tc.token_count,
+                    location=tc.location,
                 )
             )
         await self.chunks.bulk_add(chunk_models)

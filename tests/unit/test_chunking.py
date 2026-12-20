@@ -45,3 +45,16 @@ def test_short_text_single_chunk() -> None:
     chunks = chunk_text("A short sentence.", chunk_size=800, chunk_overlap=100)
     assert len(chunks) == 1
     assert chunks[0].content == "A short sentence."
+
+
+def test_page_locations_follow_model_budget():
+    from app.utils.chunking import source_chunks
+
+    pages = [(1, "alpha beta gamma"), (2, "delta")]
+    chunks = source_chunks(pages, lambda s: len(s) <= 8)
+    assert chunks[-1].location["page"] == 2
+    for i, chunk in enumerate(chunks):
+        loc = chunk.location
+        assert chunk.index == i
+        assert len(chunk.content) <= 8
+        assert pages[loc["page"] - 1][1][loc["start"]:loc["end"]] == chunk.content

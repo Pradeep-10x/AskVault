@@ -70,7 +70,7 @@ class SearchService:
         if revision is None:
             return [], False
         cache_key = RedisCache.make_key(
-            "search",
+            "search-v2",
             revision,
             self.embedder.model_name,
             settings.rrf_k,
@@ -171,4 +171,6 @@ class SearchService:
             content=row.content,
             score=round(float(score), 6),
             chunk_index=row.chunk_index,
+            version=row.version,
+            location=row.location,
         )
