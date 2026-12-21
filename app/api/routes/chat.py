@@ -37,6 +37,7 @@ async def chat(
             conversation_id=payload.conversation_id,
             search_type=payload.search_type,
             top_k=payload.top_k,
+            document_ids=payload.document_ids,
         )
     except Exception:
         observe_llm("buffered", "error", time.perf_counter() - start)
@@ -48,6 +49,33 @@ async def chat(
         message=MessageRead.model_validate(message),
         sources=citations,
     )
+
+
+@router.get("")
+async def list_chats(project_id: uuid.UUID, session: SessionDep, current_user: CurrentUser,
+                     limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)) -> list[dict]:
+    from app.repositories.conversation import ConversationRepository
+    from app.services.project_service import ProjectService
+
+    await ProjectService(session).get_for_user(project_id, current_user)
+    rows = await ConversationRepository(session).list_for_user(
+        current_user.id, project_id, limit=limit, offset=offset
+    )
+    return [{"id": row.id, "title": row.title, "updated_at": row.updated_at} for row in rows]
+
+
+@router.put("/{conversation_id}/feedback/{message_id}")
+async def flag_answer(conversation_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep,
+                      current_user: CurrentUser, unsupported: bool = True) -> dict:
+    from app.core.enums import MessageRole
+    from app.core.exceptions import NotFoundError
+
+    chat = await ChatService(session).get_conversation(conversation_id, current_user)
+    for message in chat.messages:
+        if message.id == message_id and message.role == MessageRole.ASSISTANT:
+            message.unsupported = unsupported
+            return {"unsupported": unsupported}
+    raise NotFoundError("Answer not found")
 
 
 @router.get("/{conversation_id}", response_model=ConversationRead)
@@ -84,6 +112,7 @@ async def chat_stream(
                 conversation_id=payload.conversation_id,
                 search_type=payload.search_type,
                 top_k=payload.top_k,
+                document_ids=payload.document_ids,
             ):
                 yield {"event": event["event"], "data": json.dumps(event["data"])}
             observe_llm("stream", "success", time.perf_counter() - start)

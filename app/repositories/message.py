@@ -25,7 +25,7 @@ class MessageRepository(BaseRepository[Message]):
         stmt = (
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at.asc())
+            .order_by(Message.sequence.asc())
             .limit(limit)
         )
         result = await self.session.execute(stmt)
@@ -41,7 +41,7 @@ class MessageRepository(BaseRepository[Message]):
         stmt = (
             select(Message)
             .where(Message.conversation_id == conversation_id)
-            .order_by(Message.created_at.desc())
+            .order_by(Message.sequence.desc())
             .limit(limit)
         )
         result = await self.session.execute(stmt)

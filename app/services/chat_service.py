@@ -14,6 +14,11 @@ the stream completes.
 from __future__ import annotations
 
 import uuid
+import re
+from datetime import UTC, datetime
+from sqlalchemy import select, func
+from app.config import settings
+from app.prompts.rag import build_standalone_query_messages
 from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +40,7 @@ from app.services.project_service import ProjectService
 from app.services.search_service import SearchService
 
 logger = get_logger(__name__)
+_NO_EVIDENCE = "I couldn’t find evidence in the selected documents to answer that question."
 
 _HISTORY_TURNS = 8
 _TITLE_MAX_LEN = 80
@@ -90,17 +96,27 @@ class ChatService:
         return conversation
 
     # ----------------------------------------------------------- retrieval
-    async def _retrieve(
-        self,
-        project_id: uuid.UUID,
-        query: str,
-        search_type: SearchType,
-        top_k: int,
-    ) -> list[SearchResult]:
-        results, _ = await self.search.search(
-            project_id, query, search_type=search_type, top_k=top_k
+    async def _context(self, conversation, message, search_type, top_k, document_ids):
+        history = await self._history_messages(conversation.id)
+        query = message
+        if history and settings.rewrite_followups:
+            try:
+                rewritten = await self.llm.generate(build_standalone_query_messages(message, history))
+                query = rewritten.strip()[:4000] or message
+            except Exception:
+                logger.warning("query_rewrite_failed", conversation_id=str(conversation.id))
+        results, cached = await self.search.search(
+            conversation.project_id, query, search_type=search_type, top_k=top_k,
+            document_ids=document_ids,
         )
-        return results
+        # Prior answers may contain material from outside the selected files.
+        prompt = build_rag_messages(message, self._to_passages(results), [] if document_ids else history)
+        return results, prompt, query, cached
+
+    @staticmethod
+    def _used(answer, passages):
+        used = {int(n) for n in re.findall(r"\[([1-9][0-9]{0,3})\]", answer)}
+        return [item for item in passages if item.index in used]
 
     async def _history_messages(self, conversation_id: uuid.UUID) -> list[ChatMessage]:
         history = await self.messages.recent_history(conversation_id, limit=_HISTORY_TURNS)
@@ -125,8 +141,12 @@ class ChatService:
                 document_id=r.document_id,
                 document_name=r.document_name,
                 score=r.score,
+                index=i,
+                excerpt=r.content,
+                version=r.version,
+                location=r.location,
             )
-            for r in results
+            for i, r in enumerate(results, 1)
         ]
 
     async def _persist_turn(
@@ -137,14 +157,24 @@ class ChatService:
         citations: list[SourceCitation],
     ) -> Message:
         """Persist both the user and assistant messages atomically."""
+        # Allocate adjacent sequence numbers under the conversation lock.
+        await self.session.execute(select(Conversation.id).where(
+            Conversation.id == conversation.id
+        ).with_for_update())
+        last = await self.session.scalar(select(func.max(Message.sequence)).where(
+            Message.conversation_id == conversation.id
+        ))
+        conversation.updated_at = datetime.now(UTC)
         self.session.add(
             Message(
+                sequence=(last or 0) + 1,
                 conversation_id=conversation.id,
                 role=MessageRole.USER,
                 content=user_message,
             )
         )
         assistant = Message(
+            sequence=(last or 0) + 2,
             conversation_id=conversation.id,
             role=MessageRole.ASSISTANT,
             content=assistant_message,
@@ -165,17 +195,18 @@ class ChatService:
         conversation_id: uuid.UUID | None = None,
         search_type: SearchType = SearchType.HYBRID,
         top_k: int = 5,
+        document_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Conversation, Message, list[SourceCitation]]:
         """Produce a complete answer and persist the conversation turn."""
         conversation = await self._resolve_conversation(
             project_id, user, conversation_id, message
         )
-        results = await self._retrieve(project_id, message, search_type, top_k)
-        history = await self._history_messages(conversation.id)
-        prompt = build_rag_messages(message, self._to_passages(results), history)
-
-        answer_text = await self.llm.generate(prompt)
-        citations = self._to_citations(results)
+        results, prompt, query, cached = await self._context(
+            conversation, message, search_type, top_k, document_ids
+        )
+        candidates = self._to_citations(results)
+        answer_text = await self.llm.generate(prompt) if results else _NO_EVIDENCE
+        citations = self._used(answer_text, candidates)
         assistant = await self._persist_turn(conversation, message, answer_text, citations)
 
         logger.info(
@@ -195,6 +226,7 @@ class ChatService:
         conversation_id: uuid.UUID | None = None,
         search_type: SearchType = SearchType.HYBRID,
         top_k: int = 5,
+        document_ids: list[uuid.UUID] | None = None,
     ) -> AsyncIterator[dict]:
         """Yield SSE-ready event dicts: metadata, tokens, then a done event.
 
@@ -204,26 +236,33 @@ class ChatService:
         conversation = await self._resolve_conversation(
             project_id, user, conversation_id, message
         )
-        results = await self._retrieve(project_id, message, search_type, top_k)
-        citations = self._to_citations(results)
-        history = await self._history_messages(conversation.id)
-        prompt = build_rag_messages(message, self._to_passages(results), history)
-
+        results, prompt, query, cached = await self._context(
+            conversation, message, search_type, top_k, document_ids
+        )
+        candidates = self._to_citations(results)
         # Emit metadata first so the client can render sources immediately.
         yield {
             "event": "metadata",
             "data": {
                 "conversation_id": str(conversation.id),
-                "sources": [c.model_dump(mode="json") for c in citations],
+                "sources": [c.model_dump(mode="json") for c in candidates],
+                "query": query,
+                "cached": cached,
+                "results": [r.model_dump(mode="json") for r in results],
             },
         }
 
         collected: list[str] = []
-        async for token in self.llm.stream(prompt):
-            collected.append(token)
-            yield {"event": "token", "data": {"content": token}}
+        if results:
+            async for token in self.llm.stream(prompt):
+                collected.append(token)
+                yield {"event": "token", "data": {"content": token}}
+        else:
+            collected.append(_NO_EVIDENCE)
+            yield {"event": "token", "data": {"content": _NO_EVIDENCE}}
 
         answer_text = "".join(collected)
+        citations = self._used(answer_text, candidates)
         assistant = await self._persist_turn(conversation, message, answer_text, citations)
         await self.session.commit()
 
@@ -232,5 +271,6 @@ class ChatService:
             "data": {
                 "conversation_id": str(conversation.id),
                 "message_id": str(assistant.id),
+                "citations": [c.model_dump(mode="json") for c in citations],
             },
         }

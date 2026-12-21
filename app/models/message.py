@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Enum, ForeignKey, Text
+from sqlalchemy import BigInteger, Boolean, Enum, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,6 +32,8 @@ class Message(UUIDMixin, TimestampMixin, Base):
         index=True,
         nullable=False,
     )
+    sequence: Mapped[int] = mapped_column(BigInteger)
+    unsupported: Mapped[bool] = mapped_column(Boolean, server_default="false")
     role: Mapped[MessageRole] = mapped_column(
         Enum(MessageRole, name="message_role", native_enum=False, length=32),
         nullable=False,

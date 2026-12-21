@@ -19,12 +19,17 @@ class SourceCitation(BaseModel):
     document_id: uuid.UUID
     document_name: str
     score: float
+    index: int | None = None
+    excerpt: str | None = None
+    version: int = 1
+    location: dict | None = None
 
 
 class ChatRequest(BaseModel):
     """A user turn. Omitting ``conversation_id`` starts a new conversation."""
 
     project_id: uuid.UUID
+    document_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: uuid.UUID | None = None
     search_type: SearchType = SearchType.HYBRID
@@ -36,6 +41,8 @@ class MessageRead(ORMModel):
 
     id: uuid.UUID
     conversation_id: uuid.UUID
+    sequence: int
+    unsupported: bool = False
     role: MessageRole
     content: str
     citations: list[SourceCitation] = Field(default_factory=list)

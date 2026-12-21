@@ -58,3 +58,12 @@ async def test_fake_llm_streams_tokens() -> None:
     llm = FakeLLMProvider(answer="alpha beta gamma")
     tokens = [tok async for tok in llm.stream([])]
     assert "".join(tokens).strip() == "alpha beta gamma"
+
+
+def test_citations_keep_passage_numbers_even_with_repeated_filenames():
+    results = [_result("A"), _result("A"), _result("B")]
+    passages = ChatService._to_citations(results)
+    cited = ChatService._used("Facts [2] and [3]. Another [2], invalid [77].", passages)
+    assert [c.index for c in cited] == [2, 3]
+    assert cited[0].excerpt == results[1].content
+    assert ChatService._used("No evidence", passages) == []
