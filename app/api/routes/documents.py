@@ -114,3 +114,15 @@ async def delete_document(
     """Delete a document, its chunks, embeddings and stored original."""
     await DocumentService(session).delete(document_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{document_id}/original", response_class=Response)
+async def original(document_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
+    """Open the active source version after checking ownership."""
+    from fastapi.responses import FileResponse
+
+    doc = await DocumentService(session).get_for_user(document_id, current_user)
+    return FileResponse(
+        doc.storage_path, filename=doc.filename, media_type=doc.mime_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )

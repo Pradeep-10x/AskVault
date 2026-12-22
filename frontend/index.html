@@ -3,659 +3,545 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AskVault — RAG Terminal</title>
+<title>AskVault</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600&display=swap" rel="stylesheet" />
 <style>
-  :root {
-    --bg:#060a08; --bg-2:#0a0f0c; --panel:#0b120e; --panel-2:#0d150f;
-    --border:#16271d; --border-2:#1e3a2a;
-    --green:#3ddc84; --green-hi:#4dff9b; --green-dim:#2a9d63;
-    --amber:#e0b341; --red:#ff5c5c;
-    --text:#c4d3ca; --text-dim:#64786c; --text-mut:#3f5348;
-    --glow:0 0 12px rgba(61,220,132,.25); --radius:10px;
+  :root{
+    --bg:#ffffff; --subtle:#fafafa; --raised:#f6f6f7;
+    --border:#ececed; --border-2:#e2e2e4;
+    --ink:#18181b; --ink-2:#52525b; --ink-3:#a1a1aa;
+    --accent:#18181b; --accent-2:#2a2a2e; --pill:#f4f4f5;
+    --green:#16a34a; --amber:#c2820a; --red:#dc2626;
+    --ring:0 0 0 3px rgba(24,24,27,.08);
+    --shadow:0 1px 2px rgba(0,0,0,.04),0 1px 1px rgba(0,0,0,.02);
+    --font:"Inter",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    --r:10px;
   }
-  * { box-sizing:border-box; }
-  html,body { height:100%; margin:0; }
-  body {
-    background:radial-gradient(1200px 700px at 70% -10%, #0c1712 0%, var(--bg) 60%);
-    color:var(--text);
-    font-family:"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    font-size:13.5px; line-height:1.5; -webkit-font-smoothing:antialiased;
-  }
-  ::selection { background:rgba(61,220,132,.25); }
-  ::-webkit-scrollbar { width:9px; height:9px; }
-  ::-webkit-scrollbar-thumb { background:#14251b; border-radius:6px; }
-  ::-webkit-scrollbar-thumb:hover { background:#1d3627; }
-  a { color:var(--green); }
-  button,input,textarea { font-family:inherit; font-size:inherit; color:inherit; }
-  .green { color:var(--green); } .dim { color:var(--text-dim); } .mut { color:var(--text-mut); }
-  .screen { display:none; height:100%; }
-  .screen.on { display:flex; }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.55;
+       -webkit-font-smoothing:antialiased;font-feature-settings:"cv05","ss01";}
+  ::selection{background:rgba(24,24,27,.10);}
+  ::-webkit-scrollbar{width:10px;height:10px;} ::-webkit-scrollbar-thumb{background:#e4e4e7;border-radius:8px;border:2px solid var(--bg);}
+  ::-webkit-scrollbar-thumb:hover{background:#d4d4d8;}
+  button{font-family:inherit;cursor:pointer;} input,textarea{font-family:inherit;}
+  .muted{color:var(--ink-3);} .sec{color:var(--ink-2);}
 
-  /* window chrome (auth + projects) */
-  .win { background:linear-gradient(180deg,var(--panel-2),var(--panel)); border:1px solid var(--border-2);
-         border-radius:var(--radius); box-shadow:var(--glow),0 20px 60px rgba(0,0,0,.5); overflow:hidden; }
-  .win-bar { display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--border);
-             background:var(--bg-2); color:var(--text-dim); }
-  .dot { width:11px; height:11px; border-radius:50%; display:inline-block; }
-  .dot.r{background:#ff5f56;} .dot.y{background:#ffbd2e;} .dot.g{background:#27c93f;}
-  .brand { font-weight:700; font-size:20px; letter-spacing:.5px; color:var(--green); text-shadow:var(--glow); }
-  .cursor { animation:blink 1.1s step-end infinite; }
-  @keyframes blink { 50% { opacity:0; } }
+  /* buttons */
+  .btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--border-2);
+       background:#fff;color:var(--ink);font-weight:500;font-size:13px;transition:.13s;}
+  .btn:hover{background:var(--subtle);} .btn:active{transform:translateY(.5px);}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+  .btn.primary:hover{background:var(--accent-2);} .btn.primary:disabled{opacity:.45;cursor:default;}
+  .btn.sm{height:30px;padding:0 10px;font-size:12.5px;}
+  .btn.ghost{border-color:transparent;background:transparent;} .btn.ghost:hover{background:var(--subtle);}
+  .icon{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
 
-  /* ---- Auth ---- */
-  #screen-auth { align-items:center; justify-content:center; padding:24px; }
-  .auth-card { width:100%; max-width:440px; }
-  .auth-body { padding:26px 26px 30px; }
-  .tabs { display:flex; gap:6px; margin:22px 0 18px; }
-  .tab { flex:1; text-align:center; padding:9px; cursor:pointer; border:1px solid var(--border);
-         border-radius:7px; color:var(--text-dim); transition:.15s; }
-  .tab.active { color:var(--green); border-color:var(--border-2); background:rgba(61,220,132,.06); box-shadow:var(--glow); }
-  .field { margin-bottom:12px; }
-  .field label { display:block; color:var(--text-dim); margin-bottom:5px; font-size:12px; }
-  .field label::before { content:"> "; color:var(--green-dim); }
-  input.inp { width:100%; padding:10px 12px; background:var(--bg); border:1px solid var(--border);
-              border-radius:7px; outline:none; transition:.15s; }
-  input.inp:focus { border-color:var(--green-dim); box-shadow:var(--glow); }
-  .btn { width:100%; padding:11px; margin-top:6px; cursor:pointer; background:rgba(61,220,132,.1);
-         color:var(--green); font-weight:700; border:1px solid var(--border-2); border-radius:7px; transition:.15s; }
-  .btn:hover { background:rgba(61,220,132,.18); box-shadow:var(--glow); }
-  .btn:disabled { opacity:.5; cursor:default; }
-  .hint { margin-top:14px; color:var(--text-mut); font-size:11.5px; }
+  /* ---------- App shell ---------- */
+  #app{display:none;height:100%;grid-template-columns:246px 1fr 312px;}
+  #app.on{display:grid;}
 
-  /* ---- Projects picker screen ---- */
-  #screen-projects { align-items:center; justify-content:center; padding:24px; }
-  .proj-win { width:100%; max-width:720px; max-height:88vh; display:flex; flex-direction:column; }
-  .proj-body { padding:20px 22px 22px; overflow-y:auto; }
-  .picker-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
-  .who-line { color:var(--text-dim); }
-  .who-line b { color:var(--green); font-weight:500; }
-  .picker-sub { color:var(--text-mut); margin:10px 0 16px; }
-  .mk-row { display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--bg);
-            border:1px solid var(--border); border-radius:8px; margin-bottom:16px; }
-  .mk-row .p { color:var(--green); white-space:nowrap; }
-  .mk-row input { flex:1; background:transparent; border:none; outline:none; color:var(--text); }
-  .mk-row input::placeholder { color:var(--text-mut); }
-  .prow { display:flex; align-items:center; gap:12px; padding:11px 12px; border:1px solid var(--border);
-          border-radius:8px; margin:6px 0; cursor:pointer; transition:.12s; }
-  .prow:hover { border-color:var(--border-2); background:rgba(61,220,132,.05); box-shadow:var(--glow); }
-  .prow .idx { color:var(--text-mut); }
-  .prow .pname { color:var(--green); font-weight:500; }
-  .prow .pdesc { color:var(--text-dim); font-size:12px; }
-  .prow .grow { flex:1; min-width:0; }
-  .prow .grow .pdesc { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .act { padding:5px 10px; border:1px solid var(--border-2); border-radius:6px; color:var(--green);
-         background:rgba(61,220,132,.06); cursor:pointer; font-size:12px; }
-  .act:hover { background:rgba(61,220,132,.16); }
-  .act.danger { color:var(--red); border-color:#43201f; background:rgba(255,92,92,.05); }
-  .act.danger:hover { background:rgba(255,92,92,.14); }
-  .empty-note { color:var(--text-mut); padding:18px 4px; }
+  .side{display:flex;flex-direction:column;background:var(--subtle);border-right:1px solid var(--border);min-height:0;}
+  .brand{display:flex;align-items:center;gap:9px;padding:16px 16px 12px;font-weight:600;font-size:15px;letter-spacing:-.2px;}
+  .brand .mark{width:22px;height:22px;border-radius:6px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:600;}
+  .side-sec{padding:6px 10px;}
+  .side-lbl{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 6px;color:var(--ink-3);font-size:11px;font-weight:500;letter-spacing:.4px;text-transform:uppercase;}
+  .plist{display:flex;flex-direction:column;gap:1px;overflow-y:auto;flex:1;padding:0 8px;min-height:0;}
+  .pitem{display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:8px;color:var(--ink-2);font-size:13.5px;cursor:pointer;transition:.1s;white-space:nowrap;}
+  .pitem:hover{background:#f0f0f1;} .pitem.active{background:#fff;color:var(--ink);box-shadow:var(--shadow);font-weight:500;}
+  .pitem .dot{width:6px;height:6px;border-radius:50%;background:var(--ink-3);flex:none;} .pitem.active .dot{background:var(--accent);}
+  .pitem .nm{flex:1;overflow:hidden;text-overflow:ellipsis;} .pitem .ct{color:var(--ink-3);font-size:12px;}
+  .newrow{display:flex;align-items:center;gap:8px;margin:2px 8px 8px;padding:7px 9px;border:1px dashed var(--border-2);border-radius:8px;color:var(--ink-3);}
+  .newrow:focus-within{border-color:var(--ink-3);color:var(--ink);}
+  .newrow input{border:none;outline:none;background:transparent;flex:1;font-size:13px;color:var(--ink);}
+  .side-foot{border-top:1px solid var(--border);padding:10px 12px;display:flex;align-items:center;gap:10px;}
+  .avatar{width:28px;height:28px;border-radius:50%;background:#e4e4e7;color:var(--ink-2);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none;}
+  .side-foot .who{flex:1;min-width:0;} .side-foot .who .e{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .side-foot .who .p{font-size:11px;color:var(--ink-3);}
 
-  /* ---- Workspace ---- */
-  #screen-workspace { display:none; }
-  #screen-workspace.on { display:grid; grid-template-columns:264px 1fr; }
-  .side { display:flex; flex-direction:column; background:var(--bg-2); border-right:1px solid var(--border); min-height:0; }
-  .side-head { padding:16px; border-bottom:1px solid var(--border); }
-  .logo { font-weight:700; color:var(--green); letter-spacing:1px; text-shadow:var(--glow); }
-  .logo .p { color:var(--green-dim); }
-  .side-scroll { flex:1; overflow-y:auto; padding:14px 12px; min-height:0; }
-  .sec-label { color:var(--text-mut); font-size:10.5px; letter-spacing:1.5px; margin:4px 4px 8px; }
-  .sec+.sec { margin-top:20px; }
-  .user-card { display:flex; align-items:center; gap:10px; padding:10px; border:1px solid var(--border);
-               border-radius:8px; background:var(--panel); }
-  .avatar { width:30px; height:30px; border-radius:7px; flex:none; display:grid; place-items:center;
-            color:var(--green); border:1px solid var(--border-2); background:rgba(61,220,132,.06); }
-  .user-meta { min-width:0; }
-  .user-email { color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .user-plan { color:var(--green-dim); font-size:11px; }
-  .nav-item { display:flex; align-items:center; gap:9px; padding:8px 10px; margin:2px 0; border-radius:7px;
-              cursor:pointer; color:var(--text-dim); border:1px solid transparent; white-space:nowrap; overflow:hidden; transition:.12s; }
-  .nav-item:hover { color:var(--text); background:rgba(255,255,255,.02); }
-  .nav-item.active { color:var(--green); background:rgba(61,220,132,.08); border-color:var(--border-2); }
-  .nav-item .ico { flex:none; opacity:.8; }
-  .nav-item .lbl { overflow:hidden; text-overflow:ellipsis; flex:1; }
-  .nav-item .chev { opacity:0; color:var(--green); }
-  .nav-item.active .chev { opacity:1; }
-  .back { color:var(--green-dim); }
-  .back:hover { color:var(--green); }
-  .side-foot { border-top:1px solid var(--border); padding:10px 12px; }
-  .ver { color:var(--text-mut); font-size:11px; padding:8px 4px 4px; }
+  /* center: chat */
+  .center{display:flex;flex-direction:column;min-width:0;min-height:0;}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;padding:0 20px;border-bottom:1px solid var(--border);}
+  .topbar .title{font-weight:600;font-size:15px;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .topbar .sub{color:var(--ink-3);font-size:12.5px;margin-top:1px;}
+  .messages{flex:1;overflow-y:auto;padding:26px 0;min-height:0;}
+  .mwrap{max-width:720px;margin:0 auto;padding:0 24px;}
+  .msg{display:flex;gap:12px;margin:22px 0;}
+  .msg .ava{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;font-size:11px;font-weight:600;}
+  .msg.user{flex-direction:row-reverse;}
+  .msg.user .ava{background:#e4e4e7;color:var(--ink-2);}
+  .msg.ai .ava{background:var(--accent);color:#fff;}
+  .msg .bubble{max-width:78%;}
+  .msg.user .bubble{background:var(--pill);border:1px solid var(--border);border-radius:12px;padding:9px 13px;}
+  .msg.ai .bubble{padding-top:2px;}
+  .msg .body{white-space:pre-wrap;word-break:break-word;color:var(--ink);}
+  .msg.ai .body{color:#27272a;}
+  .srcs{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;}
+  .chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:7px;background:var(--subtle);border:1px solid var(--border);color:var(--ink-2);font-size:12px;}
+  .chip .n{color:var(--ink-3);font-variant-numeric:tabular-nums;}
+  .cursor{display:inline-block;width:7px;height:15px;background:var(--ink-3);border-radius:1px;vertical-align:text-bottom;animation:blink 1s step-end infinite;}
+  @keyframes blink{50%{opacity:0;}}
+  .empty{max-width:520px;margin:12vh auto 0;text-align:center;color:var(--ink-3);padding:0 24px;}
+  .empty h2{color:var(--ink);font-weight:600;font-size:20px;letter-spacing:-.3px;margin:0 0 8px;}
+  .empty p{margin:0;font-size:14px;line-height:1.6;}
 
-  .main { display:flex; flex-direction:column; min-width:0; min-height:0; }
-  .topbar { display:flex; align-items:center; justify-content:space-between; padding:12px 20px;
-            border-bottom:1px solid var(--border); background:var(--bg-2); }
-  .crumb { color:var(--text-dim); } .crumb .arrow { color:var(--green); margin-right:8px; } .crumb b { color:var(--text); font-weight:500; }
-  .online { display:flex; align-items:center; gap:8px; color:var(--green); font-size:12px; letter-spacing:1px; }
-  .pulse { width:8px; height:8px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); animation:pulse 1.6s ease-in-out infinite; }
-  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.35;} }
-  .content { flex:1; overflow-y:auto; padding:22px; min-height:0; display:flex; flex-direction:column; gap:18px; }
+  .composer-wrap{padding:14px 24px 20px;border-top:1px solid var(--border);}
+  .composer{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:10px;border:1px solid var(--border-2);border-radius:14px;
+            padding:8px 8px 8px 14px;background:#fff;box-shadow:var(--shadow);transition:.13s;}
+  .composer:focus-within{border-color:var(--ink-3);box-shadow:var(--ring);}
+  .composer textarea{flex:1;border:none;outline:none;resize:none;background:transparent;font-size:14px;line-height:1.5;
+                     max-height:160px;padding:6px 0;color:var(--ink);}
+  .composer textarea::placeholder{color:var(--ink-3);}
+  .send{width:34px;height:34px;flex:none;border-radius:9px;border:none;background:var(--accent);color:#fff;display:grid;place-items:center;transition:.13s;}
+  .send:hover{background:var(--accent-2);} .send:disabled{opacity:.35;cursor:default;}
+  .hint{max-width:720px;margin:8px auto 0;color:var(--ink-3);font-size:11.5px;text-align:center;}
 
-  .proj-head { display:flex; gap:20px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; }
-  .proj-title { display:flex; gap:13px; align-items:flex-start; }
-  .proj-folder { color:var(--green); margin-top:3px; }
-  .proj-name { font-size:26px; font-weight:700; color:var(--green); text-shadow:var(--glow); letter-spacing:.5px; }
-  .proj-desc { color:var(--text-dim); margin-top:2px; }
-  .proj-stats { color:var(--text-dim); margin-top:9px; font-size:12px; }
-  .proj-stats b { color:var(--green); font-weight:500; }
-  .proj-stats .sep { color:var(--text-mut); margin:0 8px; }
-  .drop { min-width:250px; max-width:340px; flex:1; border:1px dashed var(--border-2); border-radius:var(--radius);
-          background:var(--panel); padding:16px 18px; cursor:pointer; transition:.15s; display:flex; align-items:center; gap:14px; }
-  .drop:hover,.drop.over { background:rgba(61,220,132,.06); border-color:var(--green-dim); box-shadow:var(--glow); }
-  .drop .up-ico { color:var(--green); flex:none; font-size:18px; }
-  .drop .up-main { color:var(--text); } .drop .up-sub { color:var(--green-dim); font-size:11px; margin-top:3px; }
+  /* right rail: documents */
+  .rail{display:flex;flex-direction:column;background:var(--subtle);border-left:1px solid var(--border);min-height:0;}
+  .rail-head{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 16px;border-bottom:1px solid var(--border);}
+  .rail-head .h{font-weight:600;font-size:13.5px;} .rail-head .h .c{color:var(--ink-3);font-weight:450;margin-left:6px;}
+  .drop{margin:12px;border:1px dashed var(--border-2);border-radius:var(--r);padding:16px;text-align:center;color:var(--ink-3);font-size:12.5px;transition:.13s;cursor:pointer;}
+  .drop:hover,.drop.over{border-color:var(--ink-3);color:var(--ink-2);background:#fff;}
+  .dlist{flex:1;overflow-y:auto;padding:0 12px 12px;min-height:0;display:flex;flex-direction:column;gap:6px;}
+  .drow{display:flex;align-items:center;gap:10px;padding:9px 10px;background:#fff;border:1px solid var(--border);border-radius:9px;}
+  .drow .fi{width:26px;height:26px;border-radius:7px;background:var(--subtle);border:1px solid var(--border);display:grid;place-items:center;color:var(--ink-3);flex:none;}
+  .drow .meta{flex:1;min-width:0;} .drow .fn{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .drow .sub{font-size:11.5px;color:var(--ink-3);display:flex;align-items:center;gap:6px;margin-top:1px;}
+  .sdot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--ink-3);}
+  .sdot.ready{background:var(--green);} .sdot.processing,.sdot.uploading{background:var(--amber);} .sdot.failed{background:var(--red);}
+  .drow .del{opacity:0;color:var(--ink-3);border:none;background:transparent;padding:4px;border-radius:6px;transition:.1s;}
+  .drow:hover .del{opacity:1;} .drow .del:hover{background:var(--pill);color:var(--red);}
+  .rail-empty{padding:8px 14px;color:var(--ink-3);font-size:12.5px;}
 
-  .panel { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
-  table { width:100%; border-collapse:collapse; }
-  thead th { text-align:left; padding:12px 16px; color:var(--text-mut); font-weight:500; font-size:11px;
-             letter-spacing:1px; border-bottom:1px solid var(--border); }
-  tbody td { padding:11px 16px; border-bottom:1px solid var(--border); color:var(--text-dim); }
-  tbody tr:last-child td { border-bottom:0; }
-  tbody tr:hover { background:rgba(255,255,255,.015); }
-  td.num { color:var(--text-mut); } td.name { color:var(--text); }
-  td.name .fico { color:var(--green-dim); margin-right:8px; }
-  .badge { font-size:11.5px; }
-  .badge.ready::before { content:"✓ "; } .badge.ready { color:var(--green); }
-  .badge.processing,.badge.uploading { color:var(--amber); }
-  .badge.processing::before,.badge.uploading::before { content:"⟳ "; }
-  .badge.failed { color:var(--red); } .badge.failed::before { content:"✗ "; }
-  .rm-btn { cursor:pointer; color:var(--text-mut); border:1px solid transparent; padding:3px 8px; border-radius:6px; }
-  .rm-btn:hover { color:var(--red); border-color:#43201f; background:rgba(255,92,92,.08); }
-  .empty-row td { text-align:center; color:var(--text-mut); padding:26px; }
+  /* ---------- Auth ---------- */
+  #auth{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;
+        background-color:#fbfbfc;
+        background-image:
+          radial-gradient(rgba(24,24,27,.05) 1px, transparent 1px),
+          radial-gradient(760px 400px at 50% -6%, rgba(24,24,27,.06), transparent 72%);
+        background-size:22px 22px, 100% 100%; background-position:center, center;}
+  .authwrap{width:100%;max-width:392px;}
+  .authwrap .brand{justify-content:center;padding:0;margin:0 0 18px;font-size:17px;}
+  .card{background:#fff;border:1px solid var(--border-2);border-radius:16px;padding:28px;
+        box-shadow:0 12px 34px rgba(24,24,27,.07),0 2px 6px rgba(24,24,27,.04);}
+  .card h1{font-size:19px;font-weight:600;letter-spacing:-.3px;margin:0 0 4px;}
+  .card .lede{color:var(--ink-3);font-size:13.5px;margin-bottom:20px;}
+  .field{margin-bottom:12px;} .field label{display:block;font-size:12.5px;color:var(--ink-2);font-weight:500;margin-bottom:6px;}
+  .field input{width:100%;height:40px;padding:0 12px;border:1px solid var(--border-2);border-radius:9px;outline:none;font-size:14px;transition:.13s;background:#fff;}
+  .field input:focus{border-color:var(--ink-3);box-shadow:var(--ring);}
+  .card .btn.primary{width:100%;height:40px;justify-content:center;margin-top:6px;}
+  .swap{margin-top:16px;font-size:13px;color:var(--ink-3);text-align:center;} .swap a{color:var(--ink);font-weight:500;cursor:pointer;text-decoration:none;}
+  .err{color:var(--red);font-size:12.5px;margin-top:12px;min-height:16px;}
 
-  .term { border:1px solid var(--border-2); border-radius:var(--radius); background:#050805;
-          box-shadow:var(--glow) inset; display:flex; flex-direction:column; min-height:340px; }
-  .term-body { padding:16px 18px; overflow-y:auto; flex:1; }
-  .term-intro { color:var(--text-dim); margin-bottom:14px; } .term-intro .t { color:var(--green); }
-  .line { margin:10px 0; white-space:pre-wrap; word-break:break-word; }
-  .line .who-you { color:var(--text); } .line .who-you::before { content:"you: "; color:var(--text-dim); }
-  .line.assistant .who::before { content:"rag-ai: "; color:var(--green-dim); }
-  .line.assistant .body { color:var(--text); }
-  .line.system { color:var(--text-mut); }
-  .sources { margin-top:6px; color:var(--green-dim); font-size:12px; } .sources .src { color:var(--green); margin-right:12px; }
-  .cursor-blk { display:inline-block; width:8px; height:15px; background:var(--green); vertical-align:text-bottom; animation:blink 1s step-end infinite; }
-  .composer { display:flex; align-items:center; gap:10px; padding:12px 14px; border-top:1px solid var(--border-2); }
-  .prompt { color:var(--green); white-space:nowrap; }
-  .composer input { flex:1; background:transparent; border:none; outline:none; color:var(--text); padding:4px 0; }
-  .composer input::placeholder { color:var(--text-mut); }
-  .send { width:34px; height:30px; flex:none; display:grid; place-items:center; cursor:pointer;
-          background:rgba(61,220,132,.1); color:var(--green); border:1px solid var(--border-2); border-radius:7px; }
-  .send:hover { background:rgba(61,220,132,.2); } .send:disabled { opacity:.4; cursor:default; }
-
-  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--panel-2);
-           color:var(--green); border:1px solid var(--border-2); padding:10px 16px; border-radius:8px;
-           display:none; z-index:50; box-shadow:var(--glow); }
-  .toast.err { color:var(--red); border-color:#43201f; }
-
-  @media (max-width:820px) {
-    #screen-workspace.on { grid-template-columns:1fr; } .side { display:none; }
-  }
-</style>
+  @media(max-width:1000px){ #app.on{grid-template-columns:220px 1fr;} .rail{display:none;} }
+  @media(max-width:680px){ #app.on{grid-template-columns:1fr;} .side{display:none;} }
+  .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 16px}
+  .tools select{max-width:45%;padding:6px;background:white;border:1px solid var(--border);border-radius:6px}
+  .srcs details{width:100%;max-width:100%;overflow-wrap:anywhere}
+  .srcs summary{cursor:pointer}
+  .srcs blockquote{white-space:pre-wrap;margin:8px 0;padding:12px;background:var(--subtle);border-left:3px solid var(--ink-3)}
+  .srcs button,.body button,.drow button.action{font:inherit;cursor:pointer;background:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
+  .drow .meta{overflow-wrap:anywhere}
+  .drow button.action{font-size:11px;margin-top:4px}
+  </style>
 </head>
 <body>
 
-<!-- ===================== AUTH ===================== -->
-<div id="screen-auth" class="screen">
-  <div class="win auth-card">
-    <div class="win-bar">
-      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span style="margin-left:8px">askvault — secure shell</span>
+<!-- ===== Auth ===== -->
+<div id="auth">
+  <div class="authwrap">
+    <div class="brand"><span class="mark">A</span> AskVault</div>
+    <div class="card">
+      <h1 id="au-title">Sign in</h1>
+      <div class="lede" id="au-lede">Ask questions across your documents.</div>
+      <div class="field"><label>Email</label><input id="au-email" type="email" placeholder="you@example.com" autocomplete="email" /></div>
+      <div class="field"><label>Password</label><input id="au-pass" type="password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')submitAuth()" /></div>
+      <button class="btn primary" id="au-submit" onclick="submitAuth()">Sign in</button>
+      <div class="err" id="au-err"></div>
     </div>
-    <div class="auth-body">
-      <div class="brand">&gt; ASKVAULT<span class="cursor">_</span></div>
-      <div class="dim" style="margin-top:6px">authenticate to access your document terminal</div>
-      <div class="tabs">
-        <div class="tab active" id="tab-login" onclick="setMode('login')">login</div>
-        <div class="tab" id="tab-register" onclick="setMode('register')">register</div>
-      </div>
-      <div class="field" id="name-field" style="display:none">
-        <label>full name</label>
-        <input class="inp" id="au-name" placeholder="Ada Lovelace" autocomplete="name" />
-      </div>
-      <div class="field">
-        <label>email</label>
-        <input class="inp" id="au-email" placeholder="you@example.com" autocomplete="email" />
-      </div>
-      <div class="field">
-        <label>password</label>
-        <input class="inp" id="au-pass" type="password" placeholder="••••••••"
-               autocomplete="current-password" onkeydown="if(event.key==='Enter')submitAuth()" />
-      </div>
-      <button class="btn" id="au-submit" onclick="submitAuth()">./login</button>
-      <div class="hint">Tokens are stored locally. Nothing leaves your browser except API calls.</div>
-    </div>
+    <div class="swap" id="au-swap">New here? <a onclick="setMode('register')">Create an account</a></div>
   </div>
 </div>
 
-<!-- ===================== PROJECTS PICKER ===================== -->
-<div id="screen-projects" class="screen">
-  <div class="win proj-win">
-    <div class="win-bar">
-      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span style="margin-left:8px">askvault — ~/projects</span>
-    </div>
-    <div class="proj-body">
-      <div class="picker-head">
-        <div class="brand" style="font-size:17px">&gt; ~/projects</div>
-        <div class="who-line">◈ <b id="p-who">—</b> · <span class="back" style="cursor:pointer" onclick="logout()">logout</span></div>
-      </div>
-      <div class="picker-sub">select a project to open, or create a new one</div>
-      <div class="mk-row">
-        <span class="p">$ mkdir</span>
-        <input id="new-project" placeholder="new-project-name" onkeydown="if(event.key==='Enter')createProject()" autocomplete="off" />
-        <span class="act" onclick="createProject()">create ⏎</span>
-      </div>
-      <div id="proj-picker"></div>
-    </div>
-  </div>
-</div>
-
-<!-- ===================== WORKSPACE ===================== -->
-<div id="screen-workspace" class="screen">
+<!-- ===== App ===== -->
+<div id="app">
   <aside class="side">
-    <div class="side-head"><div class="logo">&gt;_ ASK<span class="p">VAULT</span></div></div>
-    <div class="side-scroll">
-      <div class="sec">
-        <div class="sec-label">USER</div>
-        <div class="user-card">
-          <div class="avatar">◈</div>
-          <div class="user-meta">
-            <div class="user-email" id="who">—</div>
-            <div class="user-plan" id="who-role">authenticated</div>
-          </div>
-        </div>
+    <div class="brand"><span class="mark">A</span> AskVault</div>
+    <div class="side-sec" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+      <div class="side-lbl">Projects</div>
+      <div class="newrow">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <input id="newproj" placeholder="New project" autocomplete="off" onkeydown="if(event.key==='Enter')createProject()" />
       </div>
-      <div class="sec">
-        <div class="nav-item back" onclick="goProjects()"><span class="ico">‹</span><span class="lbl">all projects</span></div>
-        <div class="sec-label" style="margin-top:14px">PROJECTS <span id="project-count" class="mut"></span></div>
-        <div id="project-list"></div>
-      </div>
-      <div class="sec">
-        <div class="sec-label">RECENT CHATS</div>
-        <div id="recent-list"><div class="mut" style="padding:4px 6px">no history yet</div></div>
-      </div>
+      <div class="plist" id="projects"></div>
     </div>
     <div class="side-foot">
-      <div class="nav-item" onclick="toast('Settings coming soon')"><span class="ico">⚙</span><span class="lbl">settings</span></div>
-      <div class="nav-item" onclick="logout()"><span class="ico">⏻</span><span class="lbl">logout</span></div>
-      <div class="ver">v1.0.0 · askvault</div>
+      <div class="avatar" id="av">–</div>
+      <div class="who"><div class="e" id="who">—</div><div class="p" id="who-role">signed in</div></div>
+      <button class="btn ghost sm" onclick="logout()" title="Sign out">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      </button>
     </div>
   </aside>
 
-  <main class="main">
+  <main class="center">
     <div class="topbar">
-      <div class="crumb"><span class="arrow">&gt;</span> ~/projects/<b id="crumb-name">—</b></div>
-      <div class="online"><span class="pulse"></span> ONLINE</div>
+      <div><div class="title" id="proj-title">No project</div><div class="sub" id="proj-sub">Select or create a project</div></div>
     </div>
-    <div class="content">
-      <div class="proj-head">
-        <div class="proj-title">
-          <div class="proj-folder">▸▪</div>
-          <div>
-            <div class="proj-name" id="proj-name">no project</div>
-            <div class="proj-desc" id="proj-desc">AI-powered knowledge assistant for your documents</div>
-            <div class="proj-stats">
-              <b id="stat-docs">0</b> DOCUMENTS <span class="sep">•</span>
-              <b id="stat-chunks">0</b> CHUNKS <span class="sep">•</span>
-              VECTOR DB: <b id="stat-vdb">READY</b>
-            </div>
-          </div>
-        </div>
-        <div class="drop" id="drop" onclick="document.getElementById('file-input').click()">
-          <div class="up-ico">⇪</div>
-          <div>
-            <div class="up-main">Drag &amp; drop files here</div>
-            <div class="up-main">or click to upload</div>
-            <div class="up-sub">Supports: PDF, DOCX, TXT, MD, images</div>
-          </div>
-        </div>
-        <input type="file" id="file-input" multiple style="display:none" onchange="uploadFiles(this.files)" />
+    <div class="tools">
+      <select id="history" aria-label="Chat history"><option value="">New chat</option></select>
+      <button class="btn sm" onclick="newChat()">New chat</button>
+      <button class="btn sm" id="stop" hidden onclick="state.controller?.abort()">Stop</button>
+      <span id="scope">All documents</span>
+    </div>
+    <div class="messages" id="messages"></div>
+    <div class="composer-wrap">
+      <div class="composer">
+        <textarea id="ask" rows="1" placeholder="Ask a question about your documents…"></textarea>
+        <button class="send" id="send" onclick="sendMessage()" title="Send">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M7 11l5-5 5 5M12 6v12"/></svg>
+        </button>
       </div>
-
-      <div class="panel">
-        <table>
-          <thead><tr>
-            <th style="width:52px">#</th><th>DOCUMENT NAME</th><th style="width:78px">TYPE</th>
-            <th style="width:88px">SIZE</th><th style="width:100px">UPLOADED</th>
-            <th style="width:120px">STATUS</th><th style="width:60px"></th>
-          </tr></thead>
-          <tbody id="doc-list">
-            <tr class="empty-row"><td colspan="7">no documents yet — drop a file to begin indexing</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="term">
-        <div class="term-body" id="term-body"></div>
-        <div class="composer">
-          <span class="prompt" id="prompt">rag@—:~$</span>
-          <input id="composer-input" placeholder="Ask a question about your documents..." autocomplete="off" onkeydown="composerKey(event)" />
-          <button class="send" id="send-btn" onclick="sendMessage()" title="Send">➤</button>
-        </div>
-      </div>
+      <div class="hint">Answers cite the documents they came from · Enter to send, Shift+Enter for a new line</div>
     </div>
   </main>
+
+  <aside class="rail">
+    <div class="rail-head">
+      <div class="h">Documents<span class="c" id="doc-count"></span></div>
+      <button class="btn sm" onclick="pickFiles()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Upload
+      </button>
+    </div>
+    <div class="drop" id="drop" onclick="pickFiles()">Drop files here, or click to upload<br/><span class="muted">PDF, DOCX, TXT, MD, images</span></div>
+    <div class="dlist" id="docs"></div>
+  </aside>
 </div>
 
-<div class="toast" id="toast"></div>
+<input type="file" id="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
 
 <script>
-  const API = "/api/v1";
-  const state = {
-    token: localStorage.getItem("askvault_token") || null,
-    user:null, mode:"login", projects:[], project:null, projectId:null,
-    conversationId:null, docPoll:null, recent:[],
-  };
+  const API="/api/v1"; const $=s=>document.querySelector(s);
+  const state={token:localStorage.getItem("askvault_token")||null,user:null,mode:"login",
+    projects:[],project:null,docs:[],conversationId:null,docPoll:null,streaming:false};
 
-  function toast(msg, isErr=false) {
-    const t = document.getElementById("toast");
-    t.textContent = msg; t.className = "toast" + (isErr ? " err" : "");
-    t.style.display = "block"; clearTimeout(t._h);
-    t._h = setTimeout(() => t.style.display = "none", 3500);
+  async function api(path,{method="GET",body=null,form=null,auth=true}={}){
+    const h={}; if(auth&&state.token)h["Authorization"]="Bearer "+state.token;
+    let p=null; if(form)p=form; else if(body){h["Content-Type"]="application/json";p=JSON.stringify(body);}
+    const r=await fetch(API+path,{method,headers:h,body:p});
+    if(r.status===204)return null;
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.message||d.detail||("HTTP "+r.status)); return d;
   }
-  function showScreen(name) {
-    ["auth","projects","workspace"].forEach(s =>
-      document.getElementById("screen-"+s).classList.toggle("on", s === name));
-  }
+  const esc=s=>(s||"").replace(/[&<>"']/g,c=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  const sz=b=>b>=1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1024))+" KB";
+  function ago(ts){ if(!ts)return ""; const s=(Date.now()-new Date(ts).getTime())/1000;
+    if(s<60)return "just now"; if(s<3600)return Math.floor(s/60)+"m ago"; if(s<86400)return Math.floor(s/3600)+"h ago"; return Math.floor(s/86400)+"d ago"; }
+  const initials=e=>(e||"?").slice(0,1).toUpperCase();
 
-  async function api(path, { method="GET", body=null, form=null, auth=true } = {}) {
-    const headers = {};
-    if (auth && state.token) headers["Authorization"] = "Bearer " + state.token;
-    let payload = null;
-    if (form) payload = form;
-    else if (body) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
-    const res = await fetch(API + path, { method, headers, body: payload });
-    if (res.status === 204) return null;
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.detail || `HTTP ${res.status}`);
-    return data;
+  /* ---------- Auth ---------- */
+  function setMode(m){ state.mode=m; const login=m==="login";
+    $("#au-title").textContent=login?"Sign in":"Create account";
+    $("#au-lede").textContent=login?"Ask questions across your documents.":"Just an email and a password to start.";
+    $("#au-submit").textContent=login?"Sign in":"Create account";
+    $("#au-swap").innerHTML=login?`New here? <a onclick="setMode('register')">Create an account</a>`:`Have an account? <a onclick="setMode('login')">Sign in</a>`;
+    $("#au-err").textContent=""; }
+  async function submitAuth(){
+    const email=$("#au-email").value.trim(), password=$("#au-pass").value;
+    if(!email||!password){ $("#au-err").textContent="Email and password are required."; return; }
+    const b=$("#au-submit"); b.disabled=true; $("#au-err").textContent="";
+    try{
+      if(state.mode==="register")await api("/auth/register",{method:"POST",auth:false,body:{email,password}});
+      const t=await api("/auth/login",{method:"POST",auth:false,body:{email,password}});
+      state.token=t.access_token; localStorage.setItem("askvault_token",state.token); await enter();
+    }catch(e){ $("#au-err").textContent=e.message; } finally{ b.disabled=false; }
   }
-  function escapeHtml(s){ return (s||"").replace(/[&<>"']/g,c=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
-
-  // ---------------- Auth ----------------
-  function setMode(mode) {
-    state.mode = mode;
-    document.getElementById("tab-login").classList.toggle("active", mode==="login");
-    document.getElementById("tab-register").classList.toggle("active", mode==="register");
-    document.getElementById("name-field").style.display = mode==="register" ? "block" : "none";
-    document.getElementById("au-submit").textContent = mode==="login" ? "./login" : "./register";
-  }
-  async function submitAuth() {
-    const email = document.getElementById("au-email").value.trim();
-    const password = document.getElementById("au-pass").value;
-    const full_name = document.getElementById("au-name").value.trim();
-    if (!email || !password) return toast("email and password required", true);
-    const btn = document.getElementById("au-submit"); btn.disabled = true;
-    try {
-      if (state.mode === "register")
-        await api("/auth/register", { method:"POST", auth:false, body:{ email, password, full_name } });
-      const tokens = await api("/auth/login", { method:"POST", auth:false, body:{ email, password } });
-      state.token = tokens.access_token;
-      localStorage.setItem("askvault_token", state.token);
-      await bootAuthed();
-    } catch (e) { toast(e.message, true); }
-    finally { btn.disabled = false; }
-  }
-  function logout() {
-    localStorage.removeItem("askvault_token");
-    Object.assign(state, { token:null, projectId:null, project:null, conversationId:null });
-    showScreen("auth"); setMode("login");
+  function logout(){ state.controller?.abort(); clearTimeout(state.docPoll); selected.clear(); resetChat(); localStorage.removeItem("askvault_token");
+    Object.assign(state,{token:null,user:null,projects:[],project:null,docs:[],conversationId:null});
+    $("#app").classList.remove("on"); $("#auth").style.display="flex"; setMode("login"); $("#au-pass").value=""; }
+  async function enter(){
+    try{ state.user=await api("/auth/me"); }catch{ return logout(); }
+    $("#auth").style.display="none"; $("#app").classList.add("on");
+    $("#who").textContent=state.user.email; $("#av").textContent=initials(state.user.email);
+    $("#who-role").textContent=state.user.role||"member";
+    await loadProjects();
   }
 
-  async function bootAuthed() {
-    try { state.user = await api("/auth/me"); } catch { return logout(); }
-    const email = state.user.email, role = (state.user.role || "user");
-    document.getElementById("p-who").textContent = email;
-    document.getElementById("who").textContent = email;
-    document.getElementById("who-role").textContent = role + " · authenticated";
-    await goProjects();
+  /* ---------- Projects ---------- */
+  async function loadProjects(){ const d=await api("/projects?limit=100"); state.projects=d.items||[]; renderProjects();
+    if(!state.project&&state.projects.length)selectProject(state.projects[0]);
+    else if(!state.projects.length){ state.project=null; renderProjects(); showEmpty(); renderDocs(); } }
+  function renderProjects(){
+    const el=$("#projects"); el.innerHTML="";
+    if(!state.projects.length){ el.innerHTML=`<div class="rail-empty">No projects yet.</div>`; }
+    state.projects.forEach(p=>{
+      const it=document.createElement("div"); it.className="pitem"+(state.project&&p.id===state.project.id?" active":"");
+      it.innerHTML=`<span class="dot"></span><span class="nm"></span><span class="ct" data-c="${p.id}"></span>`;
+      it.querySelector(".nm").textContent=p.name; it.onclick=()=>selectProject(p); el.appendChild(it);
+      api(`/documents?project_id=${p.id}&limit=1`).then(d=>{ const n=d.total!=null?d.total:(d.items||[]).length;
+        const c=el.querySelector(`[data-c="${p.id}"]`); if(c)c.textContent=n||""; }).catch(()=>{});
+    });
+  }
+  async function createProject(){
+    const inp=$("#newproj"); const name=inp.value.trim(); if(!name)return;
+    try{ const p=await api("/projects",{method:"POST",body:{name}}); inp.value=""; await loadProjects(); selectProject(p); }
+    catch(e){ alert(e.message); }
+  }
+  function selectProject(p){ state.controller?.abort(); selected.clear(); refreshChats(p.id); state.project=p; state.conversationId=null;
+    $("#proj-title").textContent=p.name; $("#proj-sub").textContent=p.description||"Ready to answer";
+    renderProjects(); resetChat(); loadDocs();
   }
 
-  // ---------------- Projects screen ----------------
-  async function goProjects() {
-    state.projectId = null; state.project = null;
-    showScreen("projects");
-    await loadProjectsData();
-    renderPicker();
+  /* ---------- Documents ---------- */
+  const fiSvg=`<svg class="icon" viewBox="0 0 24 24"><path d="M14 3v5h5M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/></svg>`;
+  async function loadDocs(silent){ const projectId=state.project?.id; if(!state.project){ state.docs=[]; renderDocs(); return; }
+    const d=await api(`/documents?project_id=${state.project.id}&limit=100`); if(projectId!==state.project?.id)return;
+    state.docs=d.items||[];
+    for(const id of selected)if(!state.docs.some(x=>x.id===id))selected.delete(id);
+    updateScope();
+    let proc=false; state.docs.forEach(x=>{ if(x.status==="processing"||x.status==="uploading")proc=true; });
+    renderDocs(); clearTimeout(state.docPoll); if(proc)state.docPoll=setTimeout(()=>loadDocs(true),2500);
   }
-  async function loadProjectsData() {
-    const data = await api("/projects?limit=100");
-    state.projects = data.items || [];
-  }
-  function renderPicker() {
-    const el = document.getElementById("proj-picker");
-    if (!state.projects.length) {
-      el.innerHTML = `<div class="empty-note">no projects yet — type a name above and hit create.</div>`; return;
-    }
-    el.innerHTML = "";
-    state.projects.forEach((p, i) => {
-      const row = document.createElement("div");
-      row.className = "prow";
-      row.innerHTML = `
-        <span class="idx">${String(i+1).padStart(2,"0")}</span>
-        <span class="ico green">▪</span>
-        <div class="grow">
-          <div class="pname"></div>
-          <div class="pdesc"></div>
-        </div>
-        <span class="act open">open ›</span>
-        <span class="act danger">rm</span>`;
-      row.querySelector(".pname").textContent = p.name;
-      row.querySelector(".pdesc").textContent = p.description || "no description";
-      const open = () => openProject(p);
-      row.querySelector(".grow").onclick = open;
-      row.querySelector(".open").onclick = open;
-      row.querySelector(".danger").onclick = (e) => { e.stopPropagation(); deleteProject(p); };
+  function statusText(s){ return s==="ready"?"Ready":s==="failed"?"Failed":s==="processing"?"Indexing…":"Uploading…"; }
+  function renderDocs(){
+    $("#doc-count").textContent=state.docs.length?` · ${state.docs.length}`:"";
+    const el=$("#docs"); el.innerHTML="";
+    if(!state.project){ el.innerHTML=`<div class="rail-empty">Select a project.</div>`; return; }
+    if(!state.docs.length){ el.innerHTML=`<div class="rail-empty">No documents yet.</div>`; return; }
+    state.docs.forEach(x=>{
+      const row=document.createElement("div"); row.className="drow";
+      row.innerHTML=`<span class="fi">${fiSvg}</span>
+        <div class="meta"><div class="fn"></div><div class="sub"><span class="sdot ${x.status}"></span>${statusText(x.status)} · ${sz(x.size_bytes||0)}${x.chunk_count?` · ${x.chunk_count} chunks`:""}</div></div>
+        <button class="del" title="Delete"><svg class="icon" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>`;
+      row.querySelector(".fn").textContent=x.filename;
+      row.querySelector(".del").onclick=()=>deleteDoc(x);
+      const meta=row.querySelector(".meta");
+      if(x.status==="ready"){
+        const box=document.createElement("input");
+        box.type="checkbox";
+        box.checked=selected.has(x.id);
+        box.setAttribute("aria-label","Include "+x.filename);
+        box.onchange=()=>{
+          if(box.checked)selected.add(x.id); else selected.delete(x.id);
+          updateScope();
+        };
+        row.prepend(box);
+        action(meta,"Replace v"+(x.version||1),()=>{
+          const input=document.createElement("input");
+          input.type="file";
+          input.onchange=()=>uploadFiles(input.files,x.id);
+          input.click();
+        });
+      }else if(x.status==="failed"){
+        meta.title=x.error_message||"Indexing failed";
+        action(meta,"Retry",async()=>{
+          await api("/documents/"+x.id+"/retry",{method:"POST"});
+          await loadDocs(true);
+        });
+      }
       el.appendChild(row);
     });
   }
-  async function createProject() {
-    const inp = document.getElementById("new-project");
-    const name = inp.value.trim();
-    if (!name) return toast("enter a project name", true);
-    try {
-      const p = await api("/projects", { method:"POST", body:{ name } });
-      inp.value = "";
-      await loadProjectsData(); renderPicker();
-      openProject(p);
-    } catch (e) { toast(e.message, true); }
+  function pickFiles(){ if(!state.project){ alert("Create or select a project first."); return; } $("#file").click(); }
+  async function uploadFiles(files,replaces){ if(!files||!files.length)return; if(!state.project){ alert("Select a project first."); return; }
+    for(const f of files){ const form=new FormData(); form.append("project_id",state.project.id); form.append("file",f); if(replaces)form.append("replaces_id",replaces);
+      try{ await api("/documents/upload",{method:"POST",form}); }catch(e){ alert(`${f.name}: ${e.message}`); } }
+    $("#file").value=""; loadDocs(true);
   }
-  async function deleteProject(p) {
-    if (!confirm(`Delete project "${p.name}" and all its documents? This cannot be undone.`)) return;
-    try {
-      await api(`/projects/${p.id}`, { method:"DELETE" });
-      toast(`removed project ${p.name}`);
-      await loadProjectsData(); renderPicker();
-    } catch (e) { toast(e.message, true); }
-  }
+  async function deleteDoc(x){ if(!confirm(`Delete “${x.filename}”?`))return;
+    try{ await api(`/documents/${x.id}`,{method:"DELETE"}); loadDocs(true); }catch(e){ alert(e.message); } }
 
-  // ---------------- Workspace ----------------
-  function openProject(p) {
-    state.project = p; state.projectId = p.id; state.conversationId = null; state.recent = [];
-    showScreen("workspace");
-    document.getElementById("proj-name").textContent = p.name;
-    document.getElementById("proj-desc").textContent = p.description || "AI-powered knowledge assistant for your documents";
-    document.getElementById("crumb-name").textContent = p.name;
-    document.getElementById("prompt").textContent = `rag@${p.name}:~$`;
-    resetTerminal(); renderRecent(); renderSideProjects(); loadDocuments();
-  }
-  function renderSideProjects() {
-    const list = document.getElementById("project-list");
-    list.innerHTML = "";
-    state.projects.forEach(p => {
-      const el = document.createElement("div");
-      el.className = "nav-item" + (p.id === state.projectId ? " active" : "");
-      el.innerHTML = `<span class="ico">▪</span><span class="lbl"></span><span class="chev">›</span>`;
-      el.querySelector(".lbl").textContent = p.name;
-      el.onclick = () => openProject(p);
-      list.appendChild(el);
-    });
-    document.getElementById("project-count").textContent = state.projects.length || "";
-  }
+  const drop=$("#drop");
+  ["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
+  ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
+  drop.addEventListener("drop",e=>uploadFiles(e.dataTransfer.files));
 
-  // ---------------- Documents ----------------
-  const EXT = f => (f.split(".").pop() || "").toUpperCase();
-  function fmtSize(b){ return b>=1e6 ? (b/1e6).toFixed(1)+" MB" : (b/1024).toFixed(0)+" KB"; }
-  function ago(ts){
-    if (!ts) return "—";
-    const s = (Date.now() - new Date(ts).getTime())/1000;
-    if (s<60) return "just now";
-    if (s<3600) return Math.floor(s/60)+"m ago";
-    if (s<86400) return Math.floor(s/3600)+"h ago";
-    return Math.floor(s/86400)+"d ago";
-  }
-  async function loadDocuments() {
-    if (!state.projectId) return;
-    const data = await api(`/documents?project_id=${state.projectId}&limit=100`);
-    const items = data.items || [];
-    const list = document.getElementById("doc-list");
-    list.innerHTML = "";
-    let processing = false, chunks = 0;
-    if (!items.length)
-      list.innerHTML = `<tr class="empty-row"><td colspan="7">no documents yet — drop a file to begin indexing</td></tr>`;
-    items.forEach((d, i) => {
-      if (d.status==="processing" || d.status==="uploading") processing = true;
-      chunks += d.chunk_count || 0;
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td class="num">${String(i+1).padStart(2,"0")}</td>
-        <td class="name"><span class="fico">▤</span><span></span></td>
-        <td>${EXT(d.filename)}</td>
-        <td>${fmtSize(d.size_bytes||0)}</td>
-        <td>${ago(d.uploaded_at || d.created_at)}</td>
-        <td><span class="badge ${d.status}">${d.status}</span></td>
-        <td><span class="rm-btn" title="Delete document">rm</span></td>`;
-      tr.querySelector(".name span:last-child").textContent = d.filename;
-      tr.querySelector(".rm-btn").onclick = () => deleteDocument(d);
-      list.appendChild(tr);
-    });
-    document.getElementById("stat-docs").textContent = items.length;
-    document.getElementById("stat-chunks").textContent = chunks;
-    const vdb = document.getElementById("stat-vdb");
-    vdb.textContent = processing ? "INDEXING" : "READY";
-    vdb.style.color = processing ? "var(--amber)" : "var(--green)";
-    clearTimeout(state.docPoll);
-    if (processing) state.docPoll = setTimeout(loadDocuments, 2500);
-  }
-  async function uploadFiles(files) {
-    if (!files || !files.length) return;
-    if (!state.projectId) return toast("open a project first", true);
-    for (const file of files) {
-      const form = new FormData();
-      form.append("project_id", state.projectId);
-      form.append("file", file);
-      try { await api("/documents/upload", { method:"POST", form }); termSystem(`uploaded ${file.name} — indexing started`); }
-      catch (e) { toast(`${file.name}: ${e.message}`, true); }
-    }
-    document.getElementById("file-input").value = "";
-    loadDocuments();
-  }
-  async function deleteDocument(d) {
-    if (!confirm(`Delete "${d.filename}" and its embeddings?`)) return;
-    try {
-      await api(`/documents/${d.id}`, { method:"DELETE" });
-      termSystem(`removed ${d.filename}`);
-      loadDocuments();
-    } catch (e) { toast(e.message, true); }
-  }
+  /* ---------- Chat ---------- */
+  function resetChat(){ $("#messages").innerHTML=""; }
+  function showEmpty(){ $("#messages").innerHTML=`<div class="empty"><h2>Ask anything</h2><p>Create a project, upload a few documents, then ask a question — you’ll get an answer with citations.</p></div>`; }
+  function msgEl(role){ const m=document.createElement("div"); m.className="msg "+role;
+    m.innerHTML=`<div class="ava">${role==="user"?initials(state.user.email):"A"}</div><div class="bubble"><div class="body"></div><div class="srcs"></div></div>`;
+    $("#messages").appendChild(m); scrollMsgs(); return m; }
+  function scrollMsgs(){ const m=$("#messages"); m.scrollTop=m.scrollHeight; }
+  function autogrow(){ const t=$("#ask"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,160)+"px"; }
 
-  // Drag & drop
-  const drop = document.getElementById("drop");
-  ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
-  ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", e => uploadFiles(e.dataTransfer.files));
-
-  // ---------------- Recent ----------------
-  function renderRecent() {
-    const el = document.getElementById("recent-list");
-    if (!state.recent.length) { el.innerHTML = `<div class="mut" style="padding:4px 6px">no history yet</div>`; return; }
-    el.innerHTML = "";
-    state.recent.slice(0,8).forEach(q => {
-      const it = document.createElement("div");
-      it.className = "nav-item";
-      it.innerHTML = `<span class="ico">▭</span><span class="lbl"></span>`;
-      it.querySelector(".lbl").textContent = q;
-      it.onclick = () => { const c = document.getElementById("composer-input"); c.value = q; c.focus(); };
-      el.appendChild(it);
-    });
+  const selected=new Set();
+  function updateScope(){
+    $("#scope").textContent=selected.size ? selected.size+" selected" : "All documents";
   }
-
-  // ---------------- Terminal chat ----------------
-  function resetTerminal() {
-    document.getElementById("term-body").innerHTML = `
-      <div class="term-intro">
-        <span class="t">AskVault Terminal v1.0.0</span><br/>
-        Type your question and get answers grounded in your documents.<br/>
-        Type <span class="green">/help</span> for commands.
-      </div>`;
+  function action(parent,label,fn){
+    const b=document.createElement("button");
+    b.type="button";
+    b.className="action";
+    b.textContent=label;
+    b.onclick=async()=>{try{await fn(b);}catch(e){alert(e.message);}};
+    parent.appendChild(b);
+    return b;
   }
-  function termScroll(){ const b = document.getElementById("term-body"); b.scrollTop = b.scrollHeight; }
-  function termSystem(text){ const b=document.getElementById("term-body"); const d=document.createElement("div"); d.className="line system"; d.textContent="» "+text; b.appendChild(d); termScroll(); }
-  function termYou(text){ const b=document.getElementById("term-body"); const d=document.createElement("div"); d.className="line user"; d.innerHTML=`<span class="who-you"></span>`; d.querySelector(".who-you").textContent=text; b.appendChild(d); termScroll(); }
-  function termAssistant(){ const b=document.getElementById("term-body"); const d=document.createElement("div"); d.className="line assistant"; d.innerHTML=`<span class="who"></span><span class="body"><span class="cursor-blk"></span></span><div class="sources"></div>`; b.appendChild(d); termScroll(); return { body:d.querySelector(".body"), sources:d.querySelector(".sources") }; }
-
-  function composerKey(e){ if (e.key==="Enter") { e.preventDefault(); sendMessage(); } }
-  async function sendMessage() {
-    const input = document.getElementById("composer-input");
-    const message = input.value.trim();
-    if (!message) return;
-    if (message.startsWith("/")) {
-      input.value = "";
-      const cmd = message.slice(1).toLowerCase();
-      if (cmd==="help") return termSystem("commands: /help  /clear  · anything else is asked against your documents");
-      if (cmd==="clear") return resetTerminal();
-      return termSystem("unknown command: " + message);
-    }
-    if (!state.projectId) return toast("open a project first", true);
-    input.value = "";
-    termYou(message);
-    state.recent.unshift(message); renderRecent();
-    const { body, sources } = termAssistant();
-    const btn = document.getElementById("send-btn"); btn.disabled = true;
-    try { await streamChat(message, body, sources); }
-    catch (e) { body.textContent = "⚠ " + e.message; }
-    finally { btn.disabled = false; }
+  function newChat(){
+    state.controller?.abort();
+    state.conversationId=null;
+    $("#history").value="";
+    showEmpty();
   }
-  async function streamChat(message, bodyEl, srcEl) {
-    const res = await fetch(API + "/chat/stream", {
-      method:"POST",
-      headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+state.token },
-      body:JSON.stringify({ project_id:state.projectId, message, conversation_id:state.conversationId }),
-    });
-    if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.message || "chat failed"); }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer="", answer="", event=null;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream:true }).replace(/\r\n/g, "\n");
-      const parts = buffer.split("\n\n"); buffer = parts.pop();
-      for (const block of parts) for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) {
-          const data = JSON.parse(line.slice(5).trim());
-          if (event==="metadata") { state.conversationId = data.conversation_id; renderSources(srcEl, data.sources); }
-          else if (event==="token") { answer += data.content; bodyEl.textContent = answer; termScroll(); }
-          else if (event==="error") throw new Error(data.message);
-        }
+  async function refreshChats(projectId){
+    const list=$("#history");
+    list.replaceChildren(new Option("New chat",""));
+    try{
+      const rows=await api("/chat?project_id="+projectId+"&limit=100");
+      if(state.project?.id!==projectId)return;
+      for(const row of rows)list.add(new Option(row.title,row.id));
+      list.value=state.conversationId||"";
+    }catch(e){console.warn(e.message);}
+  }
+  $("#history").onchange=async function(){
+    state.controller?.abort();
+    if(!this.value)return newChat();
+    const id=this.value;
+    try{
+      const chat=await api("/chat/"+id);
+      if(chat.project_id!==state.project?.id || this.value!==id)return;
+      resetChat();
+      state.conversationId=id;
+      for(const m of chat.messages){
+        const user=m.role==="user";
+        const el=msgEl(user?"user":"ai");
+        el.querySelector(".body").textContent=m.content;
+        if(!user)showEvidence(el,m.content,m.citations,id,m.id,m.unsupported);
       }
-    }
-    if (!answer) bodyEl.textContent = "(no answer returned)";
+      scrollMsgs();
+    }catch(e){alert(e.message);}
+  };
+  async function openOriginal(c){
+    const response=await fetch(API+"/documents/"+c.document_id+"/original",{
+      headers:{Authorization:"Bearer "+state.token}
+    });
+    if(!response.ok)throw new Error("Original unavailable. This version may have been replaced.");
+    const blob=await response.blob();
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.href=url;
+    if(blob.type==="application/pdf"){
+      link.href+="#page="+(c.location?.page||1);
+      link.target="_blank";
+      link.rel="noopener";
+    }else link.download=c.document_name;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),120000);
   }
-  function renderSources(el, sources) {
-    if (!sources || !sources.length) return;
-    el.innerHTML = "Sources: "; const seen = new Set();
-    sources.forEach(s => {
-      if (seen.has(s.document_name)) return; seen.add(s.document_name);
-      const chip = document.createElement("span"); chip.className = "src"; chip.textContent = `[${s.document_name}]`;
-      el.appendChild(chip);
+  function showEvidence(el,text,citations,chatId,messageId,flagged=false){
+    const body=el.querySelector(".body"), sources=el.querySelector(".srcs");
+    const links=new Map();
+    for(const c of citations||[]){
+      const details=document.createElement("details"), title=document.createElement("summary");
+      const loc=c.location||{};
+      const label=[c.index?"["+c.index+"]":null,c.document_name,"v"+(c.version||1),
+        loc.page?"p. "+loc.page:null,loc.section,loc.start!=null?"chars "+loc.start+"–"+loc.end:null];
+      title.textContent=label.filter(Boolean).join(" · ");
+      const quote=document.createElement("blockquote");
+      quote.textContent=c.excerpt||"This older answer has no saved excerpt.";
+      details.append(title,quote);
+      action(details,loc.page?"Open PDF page":"Download original",()=>openOriginal(c));
+      sources.append(details);
+      if(c.index)links.set(c.index,details);
+    }
+    body.replaceChildren();
+    for(const part of text.split(/(\[\d+\])/g)){
+      const target=links.get(Number(part.slice(1,-1)));
+      if(target && /^\[\d+\]$/.test(part)){
+        action(body,part,()=>{target.open=true;target.scrollIntoView({block:"nearest"});});
+      }else body.append(part);
+    }
+    if(messageId)action(sources,flagged?"Undo flag":"Flag unsupported answer",async button=>{
+      const saved=await api("/chat/"+chatId+"/feedback/"+messageId+"?unsupported="+!flagged,{method:"PUT"});
+      flagged=saved.unsupported;
+      button.textContent=flagged?"Undo flag":"Flag unsupported answer";
     });
   }
+  function showRetrieval(el,data,ms){
+    const details=document.createElement("details"), title=document.createElement("summary");
+    title.textContent="Inspect retrieval · "+ms+" ms to metadata · "+(data.cached?"cache hit":"cache miss");
+    details.append(title);
+    const pre=document.createElement("pre");
+    pre.style.whiteSpace="pre-wrap";
+    pre.textContent=data.query+"\n"+(data.results||[]).map((r,i)=>
+      "["+(i+1)+"] "+r.document_name+" · semantic rank "+(r.semantic_rank??"–")+
+      " · keyword rank "+(r.keyword_rank??"–")+" · score "+r.score+
+      " · rerank "+(r.rerank_score??"–")+"\n"+r.content).join("\n\n");
+    details.append(pre);
+    el.append(details);
+  }
+  async function sendMessage(){
+    const t=$("#ask"), q=t.value.trim();
+    if(!q||state.streaming)return;
+    if(!state.project)return alert("Select a project first.");
+    if(selected.size>100)return alert("Choose up to 100 files.");
+    $("#messages .empty")?.remove();
+    t.value=""; autogrow();
+    msgEl("user").querySelector(".body").textContent=q;
+    const ai=msgEl("ai"), body=ai.querySelector(".body"), srcs=ai.querySelector(".srcs");
+    const controller=new AbortController(), started=performance.now();
+    const projectId=state.project.id;
+    let answer="",completed=false;
+    state.controller=controller;
+    state.streaming=true;
+    $("#send").disabled=true;
+    $("#stop").hidden=false;
+    body.textContent="Searching…";
+    try{
+      const res=await fetch(API+"/chat/stream",{method:"POST",signal:controller.signal,
+        headers:{"Content-Type":"application/json","Authorization":"Bearer "+state.token},
+        body:JSON.stringify({project_id:projectId,message:q,conversation_id:state.conversationId,
+          document_ids:selected.size?[...selected]:null})});
+      if(!res.ok)throw new Error("Chat request failed ("+res.status+")");
+      const reader=res.body.getReader(), decoder=new TextDecoder();
+      let pending="";
+      while(true){
+        const {done,value}=await reader.read();
+        pending+=decoder.decode(value,{stream:!done}).replace(/\r\n/g,"\n");
+        const blocks=pending.split("\n\n");
+        pending=blocks.pop();
+        for(const block of blocks){
+          const lines=block.split("\n");
+          const event=lines.find(line=>line.startsWith("event:"))?.slice(6).trim();
+          const payload=lines.find(line=>line.startsWith("data:"));
+          if(!payload || controller.signal.aborted)continue;
+          const data=JSON.parse(payload.slice(5));
+          if(event==="metadata")showRetrieval(srcs,data,Math.round(performance.now()-started));
+          if(event==="token"){
+            if(!answer && srcs.querySelector("summary")){
+              srcs.querySelector("summary").textContent+=" · "+Math.round(performance.now()-started)+" ms to first token";
+            }
+            answer+=data.content;body.textContent=answer;scrollMsgs();}
+          if(event==="error")throw new Error(data.message);
+          if(event==="done"){
+            completed=true;
+            state.conversationId=data.conversation_id;
+            showEvidence(ai,answer,data.citations,data.conversation_id,data.message_id);
+            refreshChats(projectId);
+          }
+        }
+        if(done)break;
+      }
+      if(!completed)throw new Error("Connection interrupted");
+    }catch(e){
+      body.textContent=answer+"\n"+(controller.signal.aborted?"Generation stopped.":e.message);
+      action(srcs,"Retry",()=>{t.value=q;sendMessage();});
+    }finally{
+      state.streaming=false;
+      state.controller=null;
+      $("#stop").hidden=true;
+      $("#send").disabled=false;
+      scrollMsgs();
+    }
+  }
+  $("#ask").addEventListener("input",autogrow);
+  $("#ask").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); sendMessage(); } });
 
-  // ---------------- Boot ----------------
-  if (state.token) bootAuthed(); else { showScreen("auth"); setMode("login"); }
+  /* ---------- Boot ---------- */
+  if(state.token)enter(); else{ $("#auth").style.display="flex"; setMode("login"); }
 </script>
 </body>
 </html>
