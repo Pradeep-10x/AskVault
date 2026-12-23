@@ -4,6 +4,9 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
       postgres:
         image: pgvector/pgvector:pg16
         env:
@@ -13,6 +16,9 @@ jobs:
         ports: ['5432:5432']
         options: --health-cmd "pg_isready -U rag -d rag_test" --health-interval 5s --health-retries 12
     env:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag_password
+      POSTGRES_HOST: localhost
       POSTGRES_DB: rag_test
       TEST_DATABASE_URL: postgresql+asyncpg://rag:rag_password@localhost:5432/rag_test
       EMBEDDING_DIMENSION: '8'

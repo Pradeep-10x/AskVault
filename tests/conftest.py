@@ -75,18 +75,35 @@ async def db_session() -> AsyncIterator:
     """
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy import text
+    from sqlalchemy.pool import NullPool
+    from uuid import uuid4
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
 
     if not await _database_available(TEST_DB_URL):
         if os.getenv("CI_REQUIRE_DATABASE"):
             pytest.fail("PostgreSQL is required in CI")
         pytest.skip("PostgreSQL test database not available")
 
-    engine = create_async_engine(TEST_DB_URL, poolclass=None)
+    schema = "test_" + uuid4().hex
+    engine = create_async_engine(
+        TEST_DB_URL, poolclass=NullPool,
+        connect_args={"server_settings": {"search_path": f"{schema},public"}},
+    )
+
+    def migrate(connection):
+        scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+        with Operations.context(MigrationContext.configure(connection)):
+            for step in reversed(list(scripts.walk_revisions())):
+                step.module.upgrade()
 
     async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public"))
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+        await conn.run_sync(migrate)
 
     factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     session = factory()
@@ -96,5 +113,5 @@ async def db_session() -> AsyncIterator:
         await session.rollback()
         await session.close()
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         await engine.dispose()

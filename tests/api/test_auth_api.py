@@ -23,8 +23,15 @@ PREFIX = settings.api_v1_prefix
 
 @pytest.fixture
 def client(db_session):  # noqa: ANN001
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    # The TestClient portal owns its event loop. Open sessions there and use
+    # request transactions so later requests see the previous commit.
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False)
+
     async def _override():
-        yield db_session
+        async with factory.begin() as session:
+            yield session
 
     app.dependency_overrides[get_session] = _override
     with TestClient(app) as test_client:
