@@ -116,10 +116,11 @@ async def chat_stream(
             ):
                 yield {"event": event["event"], "data": json.dumps(event["data"])}
             observe_llm("stream", "success", time.perf_counter() - start)
-        except Exception as exc:  # surface a clean error event to the client
+        except Exception:
             observe_llm("stream", "error", time.perf_counter() - start)
             logger.exception("chat_stream_failed")
-            yield {"event": "error", "data": json.dumps({"message": str(exc)})}
+            await session.rollback()
+            yield {"event": "error", "data": json.dumps({"message": "Could not finish the answer."})}
 
     return EventSourceResponse(event_generator())
 
@@ -154,9 +155,10 @@ async def chat_stream_existing(
             ):
                 yield {"event": event["event"], "data": json.dumps(event["data"])}
             observe_llm("stream", "success", time.perf_counter() - start)
-        except Exception as exc:
+        except Exception:
             observe_llm("stream", "error", time.perf_counter() - start)
             logger.exception("chat_stream_failed")
-            yield {"event": "error", "data": json.dumps({"message": str(exc)})}
+            await session.rollback()
+            yield {"event": "error", "data": json.dumps({"message": "Could not finish the answer."})}
 
     return EventSourceResponse(event_generator())

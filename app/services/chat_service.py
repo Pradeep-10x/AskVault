@@ -109,6 +109,11 @@ class ChatService:
             conversation.project_id, query, search_type=search_type, top_k=top_k,
             document_ids=document_ids,
         )
+        if settings.min_rerank_score is not None:
+            results = [
+                r for r in results
+                if r.rerank_score is None or r.rerank_score >= settings.min_rerank_score
+            ]
         # Prior answers may contain material from outside the selected files.
         prompt = build_rag_messages(message, self._to_passages(results), [] if document_ids else history)
         return results, prompt, query, cached
