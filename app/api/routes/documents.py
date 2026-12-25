@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.core.enums import DocumentStatus
+from app.models.document import Document
 from app.schemas.common import PaginatedResponse
 from app.schemas.document import DocumentRead, DocumentUploadResponse
 from app.services.document_service import DocumentService
@@ -37,14 +39,21 @@ async def upload_document(
         file=file,
         replaces_id=replaces_id,
     )
-    return await dispatch(session, document)
+    try:
+        await session.commit()
+    except Exception:
+        from app.utils.storage import delete_file
+
+        delete_file(document.storage_path)
+        raise
+    return await dispatch(document)
 
 
-async def dispatch(session, document) -> DocumentUploadResponse:
+async def dispatch(document: Document) -> DocumentUploadResponse:
     from asyncio import to_thread
+
     from app.workers.tasks.maintenance import publish
 
-    await session.commit()
     await to_thread(publish, str(document.id), str(document.job_id))
     return DocumentUploadResponse(
         document=DocumentRead.model_validate(document), task_id=str(document.job_id)
@@ -52,8 +61,11 @@ async def dispatch(session, document) -> DocumentUploadResponse:
 
 
 @router.post("/{document_id}/retry", status_code=202)
-async def retry(document_id: uuid.UUID, session: SessionDep, current_user: CurrentUser) -> DocumentUploadResponse:
+async def retry(
+    document_id: uuid.UUID, session: SessionDep, current_user: CurrentUser
+) -> DocumentUploadResponse:
     from datetime import UTC, datetime, timedelta
+
     from app.core.exceptions import ConflictError
 
     service = DocumentService(session)
@@ -66,7 +78,8 @@ async def retry(document_id: uuid.UUID, session: SessionDep, current_user: Curre
     document.attempts = 0
     document.job_id = uuid.uuid4()
     document.dispatch_at = datetime.now(UTC) + timedelta(minutes=2)
-    return await dispatch(session, document)
+    await session.commit()
+    return await dispatch(document)
 
 
 @router.get("", response_model=PaginatedResponse[DocumentRead])
@@ -119,10 +132,24 @@ async def delete_document(
 @router.get("/{document_id}/original", response_class=Response)
 async def original(document_id: uuid.UUID, session: SessionDep, current_user: CurrentUser):
     """Open the active source version after checking ownership."""
+    from datetime import UTC, datetime, timedelta
+
     from fastapi.responses import FileResponse
 
-    doc = await DocumentService(session).get_for_user(document_id, current_user)
+    from app.config import settings
+    from app.core.exceptions import NotFoundError
+
+    service = DocumentService(session)
+    doc = await service.documents.get(document_id, include_deleted=True)
+    expired = datetime.now(UTC) - timedelta(days=settings.retired_version_days)
+    if doc is None or (doc.deleted_at and (not doc.retired_at or doc.retired_at <= expired)):
+        raise NotFoundError("Original is no longer available")
+    await service.projects.get_for_user(doc.project_id, current_user)
+    if not Path(doc.storage_path).is_file():
+        raise NotFoundError("Original is no longer available")
     return FileResponse(
-        doc.storage_path, filename=doc.filename, media_type=doc.mime_type,
+        doc.storage_path,
+        filename=doc.filename,
+        media_type=doc.mime_type,
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )

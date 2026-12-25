@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 
+from anyio import CancelScope
 from fastapi import APIRouter, Query
 from sse_starlette.sse import EventSourceResponse
 
@@ -52,8 +53,13 @@ async def chat(
 
 
 @router.get("")
-async def list_chats(project_id: uuid.UUID, session: SessionDep, current_user: CurrentUser,
-                     limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)) -> list[dict]:
+async def list_chats(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> list[dict]:
     from app.repositories.conversation import ConversationRepository
     from app.services.project_service import ProjectService
 
@@ -65,8 +71,13 @@ async def list_chats(project_id: uuid.UUID, session: SessionDep, current_user: C
 
 
 @router.put("/{conversation_id}/feedback/{message_id}")
-async def flag_answer(conversation_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep,
-                      current_user: CurrentUser, unsupported: bool = True) -> dict:
+async def flag_answer(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+    unsupported: bool = True,
+) -> dict:
     from app.core.enums import MessageRole
     from app.core.exceptions import NotFoundError
 
@@ -120,7 +131,13 @@ async def chat_stream(
             observe_llm("stream", "error", time.perf_counter() - start)
             logger.exception("chat_stream_failed")
             await session.rollback()
-            yield {"event": "error", "data": json.dumps({"message": "Could not finish the answer."})}
+            yield {
+                "event": "error",
+                "data": json.dumps({"message": "Could not finish the answer."}),
+            }
+        finally:
+            with CancelScope(shield=True):
+                await session.close()
 
     return EventSourceResponse(event_generator())
 
@@ -159,6 +176,12 @@ async def chat_stream_existing(
             observe_llm("stream", "error", time.perf_counter() - start)
             logger.exception("chat_stream_failed")
             await session.rollback()
-            yield {"event": "error", "data": json.dumps({"message": "Could not finish the answer."})}
+            yield {
+                "event": "error",
+                "data": json.dumps({"message": "Could not finish the answer."}),
+            }
+        finally:
+            with CancelScope(shield=True):
+                await session.close()
 
     return EventSourceResponse(event_generator())

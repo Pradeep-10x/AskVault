@@ -126,3 +126,33 @@ def test_duplicate_registration_conflict(client: TestClient) -> None:
     assert first.status_code == 201
     second = client.post(f"{PREFIX}/auth/register", json=payload)
     assert second.status_code == 409
+
+
+def test_stream_commits_answer_before_done(
+    client, monkeypatch, fake_embedder, fake_cache, fake_llm
+):
+    from app.services import chat_service, search_service
+
+    monkeypatch.setattr(chat_service, "get_llm_provider", lambda: fake_llm)
+    monkeypatch.setattr(search_service, "get_embedding_provider", lambda: fake_embedder)
+    monkeypatch.setattr(search_service, "get_cache", lambda: fake_cache)
+    payload = {"email": _unique_email(), "password": "supersecret1"}
+    assert client.post(f"{PREFIX}/auth/register", json=payload).status_code == 201
+    tokens = client.post(f"{PREFIX}/auth/login", json=payload).json()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    project = client.post(f"{PREFIX}/projects", headers=headers, json={"name": "Chat test"}).json()
+    stream = client.post(
+        f"{PREFIX}/chat/stream",
+        headers=headers,
+        json={"project_id": project["id"], "message": "Where is the evidence?"},
+    )
+    assert stream.status_code == 200
+    assert "event: done" in stream.text
+    assert "event: error" not in stream.text
+    assert "find evidence" in stream.text
+    assert not fake_llm.calls
+    threads = client.get(
+        f"{PREFIX}/chat", headers=headers, params={"project_id": project["id"]}
+    ).json()
+    chat = client.get(f"{PREFIX}/chat/{threads[0]['id']}", headers=headers).json()
+    assert [m["sequence"] for m in chat["messages"]] == [1, 2]

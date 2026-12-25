@@ -17,10 +17,10 @@ import pytest_asyncio
 # Ensure deterministic settings before the application package is imported.
 os.environ.setdefault("SECRET_KEY", "test-secret-key-please-change-0123456789")
 os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("RATE_LIMIT_AUTH", "1200/minute")
 os.environ.setdefault("EMBEDDING_DIMENSION", "8")
 
 from app.config import settings  # noqa: E402
-from app.db.base import Base  # noqa: E402
 from tests.fakes import FakeCache, FakeEmbeddingProvider, FakeLLMProvider  # noqa: E402
 
 TEST_DB_URL = os.environ.get(
@@ -73,10 +73,12 @@ async def db_session() -> AsyncIterator:
     Skips the test if PostgreSQL is not reachable. Each test runs inside a
     transaction that is rolled back on teardown for isolation.
     """
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from sqlalchemy import text
-    from sqlalchemy.pool import NullPool
     from uuid import uuid4
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
     from alembic.config import Config
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
@@ -89,7 +91,8 @@ async def db_session() -> AsyncIterator:
 
     schema = "test_" + uuid4().hex
     engine = create_async_engine(
-        TEST_DB_URL, poolclass=NullPool,
+        TEST_DB_URL,
+        poolclass=NullPool,
         connect_args={"server_settings": {"search_path": f"{schema},public"}},
     )
 

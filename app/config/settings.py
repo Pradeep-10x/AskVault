@@ -137,9 +137,11 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=120, ge=0)
 
     # ---------------------------------------------------------------- search
+    retired_version_days: int = Field(default=30, ge=0, le=365)
     min_rerank_score: float | None = None
     reranker_model: str = ""
     rewrite_followups: bool = True
+    hybrid_max_per_document: int = Field(default=2, ge=1)
     hybrid_candidates: int = Field(default=20, ge=1, le=200)
     search_default_top_k: int = Field(default=5, ge=1)
     search_max_top_k: int = Field(default=50, ge=1)

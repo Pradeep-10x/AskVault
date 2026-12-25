@@ -22,9 +22,7 @@ class Document(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
     """An uploaded file tracked through the asynchronous indexing pipeline."""
 
     __tablename__ = "documents"
-    __table_args__ = (
-        Index("ix_documents_project_id_status", "project_id", "status"),
-    )
+    __table_args__ = (Index("ix_documents_project_id_status", "project_id", "status"),)
 
     project_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -37,6 +35,7 @@ class Document(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
     dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int] = mapped_column(BigInteger, server_default="0")
     failure_kind: Mapped[str | None] = mapped_column(String(32))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     replaces_id: Mapped[uuid.UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
@@ -67,6 +66,7 @@ class Document(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Document id={self.id} filename={self.filename!r} status={self.status.value}>"
+
 
 # commit 4: the data model — 8 tables that make the world go round
 

@@ -41,7 +41,7 @@ def test_permanent_error_marks_failed(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append("call")
         if len(calls) == 1:
             raise UnprocessableFileError("corrupt file")
-        return None
+        return "failed"
 
     monkeypatch.setattr(indexing_module, "run_async_task", _raise)
     monkeypatch.setattr(indexing_module, "observe_indexing", lambda *a, **k: None)
@@ -55,10 +55,13 @@ def test_permanent_error_marks_failed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permanent,attempts,terminal", [(True, 0, True), (False, 0, False), (False, 3, True)])
+@pytest.mark.parametrize(
+    "permanent,attempts,terminal", [(True, 0, True), (False, 0, False), (False, 3, True)]
+)
 async def test_retry_budget(permanent, attempts, terminal):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
+
     from app.core.enums import DocumentStatus
     from app.services.indexing_service import IndexingService
 

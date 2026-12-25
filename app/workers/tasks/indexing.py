@@ -29,8 +29,6 @@ _PERMANENT_ERRORS = (UnprocessableFileError, NotFoundError)
 @celery_app.task(
     name="tasks.index_document",
     bind=True,
-    max_retries=3,
-    default_retry_delay=10,
     acks_late=True,
     queue="indexing",
 )
@@ -51,12 +49,14 @@ def index_document_task(self: Task, document_id: str, job_id: str | None = None)
         )
     except Exception as exc:
         permanent = isinstance(exc, _PERMANENT_ERRORS)
-        run_async_task(
-            lambda session: IndexingService(session).record_failure(doc_uuid, job_id, str(exc), permanent)
+        reason = str(exc)
+        outcome = run_async_task(
+            lambda session: IndexingService(session).record_failure(
+                doc_uuid, job_id, reason, permanent
+            )
         )
-        outcome = "failed" if permanent else "retry"
         observe_indexing(outcome, time.perf_counter() - start)
-        return {"document_id": document_id, "status": outcome, "reason": str(exc)}
+        return {"document_id": document_id, "status": outcome, "reason": reason}
 
     if chunk_count is None:
         return {"document_id": document_id, "status": "skipped"}

@@ -9,18 +9,18 @@ from __future__ import annotations
 
 import uuid
 from asyncio import to_thread
-from fastapi import UploadFile
 from datetime import UTC, datetime, timedelta
 
+from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DocumentStatus
 from app.core.logging import get_logger
 from app.models.document import Document
 from app.models.user import User
-from app.repositories.project import ProjectRepository
 from app.repositories.chunk import ChunkRepository
 from app.repositories.document import DocumentRepository
+from app.repositories.project import ProjectRepository
 from app.services.project_service import ProjectService
 from app.utils import storage
 from app.utils.file_validation import validate_upload
@@ -61,9 +61,12 @@ class DocumentService:
             previous = await self.documents.get_in_project(replaces_id, project_id)
             if previous is None or previous.status != DocumentStatus.READY:
                 from app.core.exceptions import ConflictError
+
                 raise ConflictError("Choose an active indexed document to replace")
 
-        validated = validate_upload(filename, content_type, file.size if file.size is not None else 1)
+        validated = validate_upload(
+            filename, content_type, file.size if file.size is not None else 1
+        )
         destination = storage.build_storage_path(project_id, validated.safe_filename)
         checksum, size_bytes = await to_thread(
             storage.store_upload, file.file, destination, validated.extension
@@ -127,8 +130,9 @@ class DocumentService:
         document = await self.documents.lock_active(document_id)
         if document is None:
             from app.core.exceptions import NotFoundError
+
             raise NotFoundError("Document not found")
-        # Remove derived data and the stored original, then soft-delete the row.
+        # The cleanup task removes the original after this transaction commits.
         await self.chunks.delete_for_document(document.id)
         document.dispatch_at = None
         await self.documents.soft_delete(document)

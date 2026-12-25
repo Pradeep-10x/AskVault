@@ -1,10 +1,12 @@
 """Redispatch unacknowledged jobs. Workers serialize on the document row."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.enums import DocumentStatus
 from app.core.logging import get_logger
 from app.models.document import Document
@@ -29,10 +31,17 @@ def publish(document_id: str, job_id: str) -> bool:
 async def claim_due(session: AsyncSession) -> list[tuple[str, str]]:
     now = datetime.now(UTC)
     stmt = (
-        select(Document).join(Project)
-        .where(Document.status == DocumentStatus.PROCESSING, Document.deleted_at.is_(None),
-               Project.deleted_at.is_(None), Document.dispatch_at <= now)
-        .order_by(Document.dispatch_at).limit(50).with_for_update(of=Document, skip_locked=True)
+        select(Document)
+        .join(Project)
+        .where(
+            Document.status == DocumentStatus.PROCESSING,
+            Document.deleted_at.is_(None),
+            Project.deleted_at.is_(None),
+            Document.dispatch_at <= now,
+        )
+        .order_by(Document.dispatch_at)
+        .limit(50)
+        .with_for_update(of=Document, skip_locked=True)
     )
     jobs = []
     for doc in (await session.scalars(stmt)).all():
@@ -44,13 +53,20 @@ async def claim_due(session: AsyncSession) -> list[tuple[str, str]]:
 
 async def purge_deleted(session: AsyncSession) -> None:
     """Remove files first so an unlink failure can be retried on the next run."""
-    from pathlib import Path
-    from sqlalchemy import or_
-
     deleted_projects = select(Project.id).where(Project.deleted_at.is_not(None))
-    stmt = select(Document).where(or_(
-        Document.deleted_at.is_not(None), Document.project_id.in_(deleted_projects)
-    )).limit(50).with_for_update(skip_locked=True)
+    stmt = (
+        select(Document)
+        .where(
+            or_(
+                and_(Document.deleted_at.is_not(None), Document.retired_at.is_(None)),
+                Document.retired_at
+                <= datetime.now(UTC) - timedelta(days=settings.retired_version_days),
+                Document.project_id.in_(deleted_projects),
+            )
+        )
+        .limit(50)
+        .with_for_update(skip_locked=True)
+    )
     for doc in (await session.scalars(stmt)).all():
         try:
             Path(doc.storage_path).unlink(missing_ok=True)
@@ -59,9 +75,9 @@ async def purge_deleted(session: AsyncSession) -> None:
             continue
         await session.delete(doc)
     await session.flush()
-    await session.execute(delete(Project).where(
-        Project.deleted_at.is_not(None), ~Project.documents.any()
-    ))
+    await session.execute(
+        delete(Project).where(Project.deleted_at.is_not(None), ~Project.documents.any())
+    )
 
 
 @celery_app.task(name="tasks.retry_failed_documents", queue="indexing")

@@ -12,7 +12,9 @@ idempotent: re-indexing a document first purges its existing chunks/embeddings.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DocumentStatus
@@ -22,12 +24,12 @@ from app.embeddings.base import EmbeddingProvider
 from app.embeddings.factory import get_embedding_provider
 from app.models.chunk import Chunk
 from app.models.embedding import Embedding
-from app.repositories.project import ProjectRepository
+from app.models.project import Project
 from app.repositories.chunk import ChunkRepository
 from app.repositories.document import DocumentRepository
+from app.repositories.project import ProjectRepository
 from app.utils.chunking import source_chunks
 from app.utils.file_validation import SUPPORTED_MIME_TYPES
-from app.utils.text_cleaning import clean_text
 from app.utils.text_extraction import extract_pages
 
 logger = get_logger(__name__)
@@ -52,12 +54,25 @@ class IndexingService:
         if document is None:
             raise NotFoundError(f"Document {document_id} not found")
 
-        from datetime import UTC, datetime
-        if job_id and document.attempts and document.dispatch_at and document.dispatch_at > datetime.now(UTC):
+        if (
+            job_id
+            and document.attempts
+            and document.dispatch_at
+            and document.dispatch_at > datetime.now(UTC)
+        ):
             # A scheduled retry receives a fresh delivery after its backoff.
             if document.failure_kind == "transient":
                 return None
-        if job_id and (str(document.job_id) != job_id or document.status != DocumentStatus.PROCESSING):
+        if job_id and (
+            str(document.job_id) != job_id or document.status != DocumentStatus.PROCESSING
+        ):
+            return None
+        active_project = await self.session.scalar(
+            select(Project.id).where(
+                Project.id == document.project_id, Project.deleted_at.is_(None)
+            )
+        )
+        if active_project is None:
             return None
         logger.info("indexing_started", document_id=str(document_id))
         await self.documents.set_status(document, DocumentStatus.PROCESSING)
@@ -115,9 +130,11 @@ class IndexingService:
             if previous is None or previous.project_id != document.project_id:
                 raise UnprocessableFileError("This version has already been replaced or removed")
             await self.chunks.delete_for_document(previous.id)
+            previous.retired_at = datetime.now(UTC)
             await self.documents.soft_delete(previous)
         document.dispatch_at = None
         document.attempts += 1
+        document.failure_kind = None
         await ProjectRepository(self.session).advance_index(document.project_id)
         logger.info(
             "indexing_completed",
@@ -126,19 +143,22 @@ class IndexingService:
         )
         return len(chunk_models)
 
-    async def record_failure(self, document_id: uuid.UUID, job_id: str | None,
-                             error: str, permanent: bool) -> None:
-        from datetime import UTC, datetime, timedelta
-
+    async def record_failure(
+        self, document_id: uuid.UUID, job_id: str | None, error: str, permanent: bool
+    ) -> str:
         document = await self.documents.lock_active(document_id)
         if not document or document.status != DocumentStatus.PROCESSING:
-            return
+            return "skipped"
         if job_id and str(document.job_id) != job_id:
-            return
+            return "skipped"
         document.attempts += 1
         document.failure_kind = "permanent" if permanent else "transient"
         if permanent or document.attempts >= 4:
             document.dispatch_at = None
-            await self.documents.set_status(document, DocumentStatus.FAILED, error_message=error[:2000])
+            await self.documents.set_status(
+                document, DocumentStatus.FAILED, error_message=error[:2000]
+            )
+            return "failed"
         else:
-            document.dispatch_at = datetime.now(UTC) + timedelta(seconds=30 * 2 ** document.attempts)
+            document.dispatch_at = datetime.now(UTC) + timedelta(seconds=30 * 2**document.attempts)
+            return "retry"
