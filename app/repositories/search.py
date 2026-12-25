@@ -44,6 +44,7 @@ class SearchRepository:
         self,
         project_id: uuid.UUID,
         query_vector: Sequence[float],
+        model: str,
         *,
         top_k: int,
         document_ids: Sequence[uuid.UUID] | None = None,
@@ -68,12 +69,13 @@ class SearchRepository:
             JOIN chunks c    ON c.id = e.chunk_id
             JOIN documents d ON d.id = c.document_id
             WHERE e.project_id = :project_id
+              AND e.model = :model
               AND d.deleted_at IS NULL
               {doc_filter}
             ORDER BY e.vector <=> CAST(:qvec AS vector) ASC
             LIMIT :top_k
         """
-        return await self._execute(sql, project_id, vector_literal, top_k, document_ids)
+        return await self._execute(sql, project_id, vector_literal, model, top_k, document_ids)
 
     async def keyword_search(
         self,
@@ -118,12 +120,14 @@ class SearchRepository:
         sql: str,
         project_id: uuid.UUID,
         vector_literal: str,
+        model: str,
         top_k: int,
         document_ids: Sequence[uuid.UUID] | None,
     ) -> list[RetrievedRow]:
         doc_filter, params = self._doc_filter(document_ids)
         stmt = text(sql.format(doc_filter=doc_filter)).bindparams(
             bindparam("qvec", value=vector_literal),
+            bindparam("model", value=model),
             bindparam("project_id", value=project_id),
             bindparam("top_k", value=top_k),
             *params,

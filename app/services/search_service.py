@@ -65,7 +65,9 @@ class SearchService:
     ) -> tuple[list[SearchResult], bool]:
         """Run a search. Returns ``(results, served_from_cache)``."""
         revision = await self.session.scalar(
-            select(Project.index_revision).where(Project.id == project_id, Project.deleted_at.is_(None))
+            select(Project.index_revision).where(
+                Project.id == project_id, Project.deleted_at.is_(None)
+            )
         )
         if revision is None:
             return [], False
@@ -75,6 +77,7 @@ class SearchService:
             self.embedder.model_name,
             settings.rrf_k,
             settings.hybrid_candidates,
+            settings.hybrid_max_per_document,
             settings.reranker_model,
             project_id,
             search_type.value,
@@ -112,7 +115,7 @@ class SearchService:
         if search_type == SearchType.SEMANTIC:
             vector = await self.embed_query_cached(query)
             rows = await self.repo.semantic_search(
-                project_id, vector, top_k=top_k, document_ids=document_ids
+                project_id, vector, self.embedder.model_name, top_k=top_k, document_ids=document_ids
             )
             return [self._to_result(r, r.score) for r in rows]
 
@@ -127,13 +130,16 @@ class SearchService:
     ) -> list[SearchResult]:
         """Combine semantic and keyword rankings via RRF.
 
-        Each list is over-fetched (``top_k`` from each) so fusion has enough
-        candidates to reorder before truncating to the requested ``top_k``.
+        Fusion uses a wider candidate pool than the requested result count.
         """
         candidates = max(top_k, settings.hybrid_candidates)
         vector = await self.embed_query_cached(query)
         semantic_rows = await self.repo.semantic_search(
-            project_id, vector, top_k=candidates, document_ids=document_ids
+            project_id,
+            vector,
+            self.embedder.model_name,
+            top_k=candidates,
+            document_ids=document_ids,
         )
         keyword_rows = await self.repo.keyword_search(
             project_id, query, top_k=candidates, document_ids=document_ids
@@ -145,7 +151,7 @@ class SearchService:
         fused = reciprocal_rank_fusion(
             [semantic_ranked, keyword_ranked],
             k=settings.rrf_k,
-            top_k=max(top_k, 10) if settings.reranker_model else top_k,
+            top_k=max(top_k, 10) if settings.reranker_model else candidates,
         )
         semantic = {row.chunk_id: i for i, row in enumerate(semantic_rows, 1)}
         keyword = {row.chunk_id: i for i, row in enumerate(keyword_rows, 1)}
@@ -157,10 +163,11 @@ class SearchService:
             results.append(result)
         if settings.reranker_model and results:
             from asyncio import to_thread
+
             from app.search.rerank import rerank
 
-            return await to_thread(rerank, query, results, top_k)
-        return results
+            results = await to_thread(rerank, query, results, len(results))
+        return diversify(results, top_k, settings.hybrid_max_per_document)
 
     @staticmethod
     def _to_result(row: RetrievedRow, score: float) -> SearchResult:
@@ -174,3 +181,17 @@ class SearchService:
             version=row.version,
             location=row.location,
         )
+
+
+def diversify(rows: list[SearchResult], top_k: int, per_document: int) -> list[SearchResult]:
+    """Prefer distinct sources while filling any remaining slots by rank."""
+    counts: dict[uuid.UUID, int] = {}
+    selected, deferred = [], []
+    for row in rows:
+        count = counts.get(row.document_id, 0)
+        if count < per_document:
+            selected.append(row)
+            counts[row.document_id] = count + 1
+        else:
+            deferred.append(row)
+    return (selected + deferred)[:top_k]

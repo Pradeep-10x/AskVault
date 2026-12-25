@@ -14,10 +14,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
 from app.config import settings
 
 revision: str = "0001_initial_schema"
@@ -29,7 +29,7 @@ _DIM = settings.embedding_dimension
 
 
 def upgrade() -> None:
-    # Required extensions (also created by init_pgvector.sql for fresh volumes).
+    # Required extensions for new databases.
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
     op.execute('CREATE EXTENSION IF NOT EXISTS "pgcrypto"')
     op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")

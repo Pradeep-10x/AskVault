@@ -164,7 +164,6 @@ app/
 └── main.py                     # ASGI app factory / composition root
 alembic/                        # migrations (initial schema)
 tests/                          # unit, services, repositories, api, workers
-scripts/init_pgvector.sql       # extension bootstrap
 Dockerfile / docker-compose.yml # one-command stack
 ```
 
@@ -507,3 +506,21 @@ curl -s -X POST $API/chat -H "authorization: Bearer $TOKEN" \
   project for very large corpora.
 - **OpenTelemetry traces** — end-to-end spans across API → workers → providers.
 ```
+
+
+## Document versions and retrieval evaluation
+
+Uploads report their indexing status in the Documents panel. Celery Beat
+redelivers overdue indexing jobs and cleans up deleted files. Keep Beat and at
+least one indexing worker running alongside the API.
+
+Use **Replace** on a ready document to index a new version. Existing queries
+use the previous version until indexing succeeds. Citations keep their passage
+excerpt and version number. The original from a replaced version remains
+available for `RETIRED_VERSION_DAYS` days. Explicitly deleted documents are
+removed by the cleanup task.
+
+Select files in the Documents panel to limit chat to those files. Expand
+**Inspect retrieval** below an answer to see its query, ranks, and timings.
+Use the [evaluation guide](evaluation/README.md) to compare keyword, semantic,
+hybrid, and reranked results on a repeatable corpus.

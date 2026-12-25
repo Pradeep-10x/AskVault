@@ -127,3 +127,15 @@ async def test_candidate_rank_survives_fusion():
     service = _make_service(StubSearchRepo([_row("a", 0), shared], [shared]))
     results, _ = await service.search(uuid.uuid4(), "q", top_k=1)
     assert [(r.semantic_rank, r.keyword_rank) for r in results] == [(2, 1)]
+
+
+@pytest.mark.asyncio
+async def test_hybrid_prefers_another_document_when_top_passages_overlap():
+    primary = uuid.uuid4()
+    rows = [_row("primary", i) for i in range(3)]
+    for row in rows:
+        row.document_id = primary
+    other = _row("other", 3)
+    service = _make_service(StubSearchRepo([*rows, other], []))
+    results, _ = await service.search(uuid.uuid4(), "question", top_k=3)
+    assert [result.document_name for result in results] == ["primary", "primary", "other"]

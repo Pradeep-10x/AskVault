@@ -13,16 +13,16 @@ the stream completes.
 
 from __future__ import annotations
 
-import uuid
 import re
-from datetime import UTC, datetime
-from sqlalchemy import select, func
-from app.config import settings
-from app.prompts.rag import build_standalone_query_messages
+import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from time import perf_counter
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.enums import MessageRole, SearchType
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
@@ -31,7 +31,7 @@ from app.llm.factory import get_llm_provider
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
-from app.prompts.rag import ContextPassage, build_rag_messages
+from app.prompts.rag import ContextPassage, build_rag_messages, build_standalone_query_messages
 from app.repositories.conversation import ConversationRepository
 from app.repositories.message import MessageRepository
 from app.schemas.chat import SourceCitation
@@ -96,30 +96,56 @@ class ChatService:
         return conversation
 
     # ----------------------------------------------------------- retrieval
-    async def _context(self, conversation, message, search_type, top_k, document_ids):
+    async def _context(
+        self,
+        conversation: Conversation,
+        message: str,
+        search_type: SearchType,
+        top_k: int,
+        document_ids: list[uuid.UUID] | None,
+    ) -> tuple[list[SearchResult], list[ChatMessage], str, bool, dict[str, float]]:
+        begin = perf_counter()
         history = await self._history_messages(conversation.id)
         query = message
         if history and settings.rewrite_followups:
             try:
-                rewritten = await self.llm.generate(build_standalone_query_messages(message, history))
+                rewritten = await self.llm.generate(
+                    build_standalone_query_messages(message, history)
+                )
                 query = rewritten.strip()[:4000] or message
             except Exception:
                 logger.warning("query_rewrite_failed", conversation_id=str(conversation.id))
+        search_started = perf_counter()
         results, cached = await self.search.search(
-            conversation.project_id, query, search_type=search_type, top_k=top_k,
+            conversation.project_id,
+            query,
+            search_type=search_type,
+            top_k=top_k,
             document_ids=document_ids,
         )
         if settings.min_rerank_score is not None:
             results = [
-                r for r in results
+                r
+                for r in results
                 if r.rerank_score is None or r.rerank_score >= settings.min_rerank_score
             ]
         # Prior answers may contain material from outside the selected files.
-        prompt = build_rag_messages(message, self._to_passages(results), [] if document_ids else history)
-        return results, prompt, query, cached
+        prompt = build_rag_messages(
+            message, self._to_passages(results), [] if document_ids else history
+        )
+        return (
+            results,
+            prompt,
+            query,
+            cached,
+            {
+                "query_preparation": round((search_started - begin) * 1000, 2),
+                "retrieval": round((perf_counter() - search_started) * 1000, 2),
+            },
+        )
 
     @staticmethod
-    def _used(answer, passages):
+    def _used(answer: str, passages: list[SourceCitation]) -> list[SourceCitation]:
         used = {int(n) for n in re.findall(r"\[([1-9][0-9]{0,3})\]", answer)}
         return [item for item in passages if item.index in used]
 
@@ -163,12 +189,12 @@ class ChatService:
     ) -> Message:
         """Persist both the user and assistant messages atomically."""
         # Allocate adjacent sequence numbers under the conversation lock.
-        await self.session.execute(select(Conversation.id).where(
-            Conversation.id == conversation.id
-        ).with_for_update())
-        last = await self.session.scalar(select(func.max(Message.sequence)).where(
-            Message.conversation_id == conversation.id
-        ))
+        await self.session.execute(
+            select(Conversation.id).where(Conversation.id == conversation.id).with_for_update()
+        )
+        last = await self.session.scalar(
+            select(func.max(Message.sequence)).where(Message.conversation_id == conversation.id)
+        )
         conversation.updated_at = datetime.now(UTC)
         self.session.add(
             Message(
@@ -203,10 +229,8 @@ class ChatService:
         document_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Conversation, Message, list[SourceCitation]]:
         """Produce a complete answer and persist the conversation turn."""
-        conversation = await self._resolve_conversation(
-            project_id, user, conversation_id, message
-        )
-        results, prompt, query, cached = await self._context(
+        conversation = await self._resolve_conversation(project_id, user, conversation_id, message)
+        results, prompt, _, _, _ = await self._context(
             conversation, message, search_type, top_k, document_ids
         )
         candidates = self._to_citations(results)
@@ -238,10 +262,8 @@ class ChatService:
         The complete assistant message (and the user turn) are persisted after
         the token stream finishes.
         """
-        conversation = await self._resolve_conversation(
-            project_id, user, conversation_id, message
-        )
-        results, prompt, query, cached = await self._context(
+        conversation = await self._resolve_conversation(project_id, user, conversation_id, message)
+        results, prompt, query, cached, timings = await self._context(
             conversation, message, search_type, top_k, document_ids
         )
         candidates = self._to_citations(results)
@@ -252,6 +274,7 @@ class ChatService:
                 "conversation_id": str(conversation.id),
                 "sources": [c.model_dump(mode="json") for c in candidates],
                 "query": query,
+                "timings_ms": timings,
                 "cached": cached,
                 "results": [r.model_dump(mode="json") for r in results],
             },

@@ -289,7 +289,15 @@
     try{ const p=await api("/projects",{method:"POST",body:{name}}); inp.value=""; await loadProjects(); selectProject(p); }
     catch(e){ alert(e.message); }
   }
-  function selectProject(p){ state.controller?.abort(); selected.clear(); refreshChats(p.id); state.project=p; state.conversationId=null;
+  function selectProject(p){
+    state.controller?.abort();
+    selected.clear();
+    state.project=p;
+    state.conversationId=null;
+    state.docs=[];
+    renderDocs();
+    updateScope();
+    refreshChats(p.id);
     $("#proj-title").textContent=p.name; $("#proj-sub").textContent=p.description||"Ready to answer";
     renderProjects(); resetChat(); loadDocs();
   }
@@ -466,7 +474,9 @@
     details.append(title);
     const pre=document.createElement("pre");
     pre.style.whiteSpace="pre-wrap";
-    pre.textContent=data.query+"\n"+(data.results||[]).map((r,i)=>
+    const timings=Object.entries(data.timings_ms||{}).map(([stage,ms])=>
+      stage.replace("_"," ")+": "+ms+" ms").join(" · ");
+    pre.textContent=[data.query,timings].filter(Boolean).join("\n")+"\n"+(data.results||[]).map((r,i)=>
       "["+(i+1)+"] "+r.document_name+" · semantic rank "+(r.semantic_rank??"–")+
       " · keyword rank "+(r.keyword_rank??"–")+" · score "+r.score+
       " · rerank "+(r.rerank_score??"–")+"\n"+r.content).join("\n\n");
