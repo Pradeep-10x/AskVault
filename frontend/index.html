@@ -145,7 +145,7 @@
   .srcs button,.body button,.drow button.action{font:inherit;cursor:pointer;background:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
   .drow .meta{overflow-wrap:anywhere}
   .drow button.action{font-size:11px;margin-top:4px}
-  
+
   :root{color-scheme:dark;--bg:#101515;--subtle:#171e1d;--pill:#222e29;--ink:#e9ede6;--ink-2:#bac8bc;--ink-3:#98aa9f;--border:#303c36;--border-2:#46564c;--accent:#c2ef85;--accent-2:#d9ffad;--green:#abdf81;--amber:#efc572;--red:#ff9b8b;--r:4px;--font:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--shadow:none;--ring:0 0 0 2px #95bc6c66}
   body{background:var(--bg)} ::selection{background:#426335;color:white}
   button,select,input,textarea{color:inherit;font:inherit;accent-color:var(--accent)}
@@ -173,6 +173,14 @@
   .drop{background:#192219}.drow .del{opacity:.8}.btn[hidden]{display:none}.mobile-nav{display:none}
   @media(max-width:1000px){#app.on{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.mobile-nav{display:flex;background:#192219;border-bottom:1px solid var(--border);padding:6px;gap:5px}.mobile-nav button{flex:1}.mobile-nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.side,.rail{display:none}#app[data-pane=projects] .side,#app[data-pane=documents] .rail{display:flex}#app[data-pane=projects] .center,#app[data-pane=documents] .center{display:none}.rail .drop{padding:22px}.hint{font-size:10px}}
   @media(max-width:620px){#auth{padding:14px}.authwrap{display:block;max-width:400px}.vault-art{display:none}.card{padding:24px 20px 0}.authwrap .brand{padding:14px 20px}.composer-wrap{padding:12px}.tools{gap:5px}.msg .bubble{max-width:85%}}
+  .newrow input{min-width:0}
+  .pitem{border:0;background:transparent;text-align:left;font-family:inherit}
+  .newrow button{flex:none}
+  #app{grid-template-columns:246px minmax(0,1fr) 312px}
+  .tools select{min-width:0}
+  .center,.rail,.side{min-width:0}
+  .topbar>div{min-width:0}
+  .topbar .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   </style>
 </head>
 <body>
@@ -215,10 +223,10 @@
     <div class="brand"><span class="mark" aria-hidden="true">&gt;_</span> AskVault <small>CONSOLE</small></div>
     <div class="side-sec" style="flex:1;display:flex;flex-direction:column;min-height:0;">
       <div class="side-lbl">Projects</div>
-      <div class="newrow">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        <input id="newproj" aria-label="New project name, press Enter to create" placeholder="New project" autocomplete="off" onkeydown="if(event.key==='Enter')createProject()" />
-      </div>
+      <form class="newrow" onsubmit="event.preventDefault();createProject()">
+        <input id="newproj" aria-label="New project name" placeholder="New project" autocomplete="off" maxlength="255" />
+        <button type="submit" class="btn sm">Add</button>
+      </form>
       <div class="plist" id="projects"></div>
     </div>
     <div class="side-foot">
@@ -302,7 +310,7 @@
       state.token=t.access_token; localStorage.setItem("askvault_token",state.token); await enter();
     }catch(e){ $("#au-err").textContent=e.message; } finally{ b.disabled=false; }
   }
-  function logout(){ state.controller?.abort(); clearTimeout(state.docPoll); selected.clear(); resetChat(); localStorage.removeItem("askvault_token");
+  function logout(){ state.controller?.abort(); clearTimeout(state.docPoll); selected.clear(); openPane("chat"); $("#ask").value=""; $("#newproj").value=""; resetChat(); localStorage.removeItem("askvault_token");
     Object.assign(state,{token:null,user:null,projects:[],project:null,docs:[],conversationId:null});
     $("#app").classList.remove("on"); $("#auth").style.display="flex"; setMode("login"); $("#au-pass").value=""; }
   async function enter(){
@@ -321,17 +329,21 @@
     const el=$("#projects"); el.innerHTML="";
     if(!state.projects.length){ el.innerHTML=`<div class="rail-empty">No projects yet.</div>`; }
     state.projects.forEach(p=>{
-      const it=document.createElement("div"); it.className="pitem"+(state.project&&p.id===state.project.id?" active":"");
+      const it=document.createElement("button"); it.className="pitem"+(state.project&&p.id===state.project.id?" active":"");
       it.innerHTML=`<span class="dot"></span><span class="nm"></span><span class="ct" data-c="${p.id}"></span>`;
-      it.querySelector(".nm").textContent=p.name; it.onclick=()=>selectProject(p); el.appendChild(it);
+      it.querySelector(".nm").textContent=p.name; it.onclick=()=>{selectProject(p);$("#ask").focus();}; el.appendChild(it);
       api(`/documents?project_id=${p.id}&limit=1`).then(d=>{ const n=d.total!=null?d.total:(d.items||[]).length;
         const c=el.querySelector(`[data-c="${p.id}"]`); if(c)c.textContent=n||""; }).catch(()=>{});
     });
   }
   async function createProject(){
     const inp=$("#newproj"); const name=inp.value.trim(); if(!name)return;
+    const submit=inp.form.querySelector("button");
+    if(submit.disabled)return;
+    submit.disabled=true;
     try{ const p=await api("/projects",{method:"POST",body:{name}}); inp.value=""; await loadProjects(); selectProject(p); }
     catch(e){ alert(e.message); }
+    finally{ submit.disabled=false; }
   }
   function openPane(name){
     $("#app").dataset.pane=name;
@@ -344,6 +356,7 @@
   }
   function selectProject(p){
     openPane("chat");
+    if(state.project?.id!==p.id){ $("#ask").value=""; autogrow(); }
     state.controller?.abort();
     selected.clear();
     state.project=p;
@@ -448,6 +461,7 @@
   }
   function newChat(){
     state.controller?.abort();
+    $("#ask").value=""; autogrow();
     state.conversationId=null;
     $("#history").value="";
     showEmpty();
@@ -568,7 +582,7 @@
       let pending="";
       while(true){
         const {done,value}=await reader.read();
-        pending+=decoder.decode(value,{stream:!done}).replace(/\r\n/g,"\n");
+        pending=(pending+decoder.decode(value,{stream:!done})).replace(/\r\n/g,"\n");
         const blocks=pending.split("\n\n");
         pending=blocks.pop();
         for(const block of blocks){
